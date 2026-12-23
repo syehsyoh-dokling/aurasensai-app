@@ -95,6 +95,7 @@ export class Engine extends EventTarget {
     this.ambientGain.connect(this.presence);
     this.presence.connect(this.shelf).connect(this.limiter).connect(this.master).connect(ctx.destination);
     this.applyMix(true);
+    if (this.speechFeed) this.setSpeechFeed(true);
   }
 
   async startMicrophone() {
@@ -200,12 +201,29 @@ export class Engine extends EventTarget {
     glide(this.ambientGain.gain, db(ambientDb), opening ? 0.03 : 0.12);
     glide(this.presence.gain, presenceDb, 0.06);
     glide(this.shelf.gain, shelfDb, 0.06);
-    glide(this.master.gain, s.volume, 0.04);
+    glide(this.master.gain, s.volume * (this.ducked ? 0.25 : 1), 0.04);
+  }
+
+  /** Turns the stream of voice audio for speech recognition on or off. */
+  setSpeechFeed(on) {
+    this.speechFeed = on;
+    this.node?.port.postMessage({ type: 'feed', on });
+  }
+
+  /** Lowers the live sound while a translation is being read aloud. */
+  setDucked(ducked) {
+    if (ducked === this.ducked) return;
+    this.ducked = ducked;
+    this.applyMix();
   }
 
   onWorkletMessage(message) {
     if (message.type === 'tap') {
       this.dispatchEvent(new CustomEvent('tap', { detail: message.samples }));
+      return;
+    }
+    if (message.type === 'speech') {
+      this.dispatchEvent(new CustomEvent('speech', { detail: message }));
       return;
     }
     const now = performance.now();

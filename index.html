@@ -72,6 +72,31 @@
       </div>
 
       <div class="column">
+        <section class="card" aria-labelledby="captionsTitle">
+          <div class="row between">
+            <h2 id="captionsTitle">Captions &amp; translation</h2>
+            <label class="switch compact">
+              <input id="captionsOn" type="checkbox" />
+              <span>On</span>
+            </label>
+          </div>
+          <p class="note" id="captionStatus">
+            Shows what is being said as text, in your language, and can read it to you. Turning it on downloads the speech and translation models once (about 100–200 MB).
+          </p>
+          <div class="languages">
+            <label>They speak <select id="sourceLanguage"></select></label>
+            <label>I want <select id="targetLanguage"></select></label>
+          </div>
+          <label class="switch">
+            <input id="readAloud" type="checkbox" />
+            <span>Read the translation aloud</span>
+          </label>
+          <p class="note" id="voiceNote" hidden></p>
+          <ol class="captions" id="captions" aria-live="polite">
+            <li class="muted">Captions appear here.</li>
+          </ol>
+        </section>
+
         <section class="card" aria-labelledby="alertsTitle">
           <div class="row between">
             <h2 id="alertsTitle">Sounds that matter</h2>
@@ -102,6 +127,7 @@
             <li><b>Split.</b> A neural network separates the incoming sound into a voice layer and a surroundings layer, 100 times a second.</li>
             <li><b>Rebalance.</b> You decide how much of each layer reaches your ears. A limiter keeps sudden sounds from getting too loud.</li>
             <li><b>Watch.</b> A second network recognises alarms, sirens, doorbells and other chosen sounds, and brings them to your attention.</li>
+            <li><b>Understand.</b> Speech is turned into text, translated into your language, and read aloud if you want.</li>
           </ol>
           <p class="note">
             AURASENSAI is an assistive listening app, not a medical device, and does not replace a hearing aid or a hearing test.
@@ -111,7 +137,7 @@
       </div>
     </main>
 
-    <footer>AURASENSAI · v0.1 · Voice engine: RNNoise · Sound recognition: YAMNet · Both run locally in your browser.</footer>
+    <footer>AURASENSAI · v0.2 · Voice engine: RNNoise · Sound recognition: YAMNet · Speech to text: Whisper · Translation: browser built-in or OPUS-MT · All run locally in your browser.</footer>
 
     <script type="module" src="/src/main.js"></script>
   </body>

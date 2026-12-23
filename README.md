@@ -2,11 +2,16 @@
 
 **Hear what matters. Ignore what doesn't.**
 
-AURASENSAI turns a phone or laptop and an ordinary pair of earphones into a selective
-listening aid. It splits the sound around you into a *voice* layer and a *surroundings*
-layer, lets you turn the surroundings down, and still alerts you, on screen and by
-vibration, when a sound you care about happens: a siren, a smoke alarm, a phone, a
-doorbell.
+AURASENSAI turns a phone or laptop and an ordinary pair of earphones into a hearing
+assistant and interpreter. It splits the sound around you into a *voice* layer and a
+*surroundings* layer, lets you turn the surroundings down, and still alerts you, on
+screen and by vibration, when a sound you care about happens: a siren, a smoke alarm, a
+phone, a doorbell. It can also show what is being said as captions, translate it into
+your language, and read the translation to you.
+
+```
+sound in ─► detect ─► remove background ─► focus on the voice ─► text ─► translate ─► speech
+```
 
 Everything runs in the browser, on the device. No audio is uploaded or stored, there is
 no account, and nothing needs to be installed.
@@ -25,11 +30,15 @@ No microphone is needed for the first three steps.
    9 seconds. Each raises an alert banner, is logged under "Alert history", and is let
    through to your ears while it lasts. **Demo: home** does the same with a ringing
    phone (5 s) and a smoke alarm (10 s).
-4. With earphones on, choose **My microphone** and try it on the room you are in. Try the
+4. Switch **Captions & translation** on. The first time, it downloads the speech and
+   translation models (about 200 MB for English to Indonesian; after that it works
+   offline). Play a demo scene again: each sentence appears in the language you chose,
+   with the original underneath. Tick **Read the translation aloud** to hear it.
+5. With earphones on, choose **My microphone** and try it on the room you are in. Try the
    three listening modes and the Surroundings slider. Play an alarm or ringtone from
    another device to trigger an alert.
 
-Use earphones for step 4. Through loudspeakers the output feeds back into the microphone.
+Use earphones for step 5. Through loudspeakers the output feeds back into the microphone.
 
 ## What it does
 
@@ -39,9 +48,12 @@ Use earphones for step 4. Through loudspeakers the output feeds back into the mi
 | **Three modes** | *Conversation* pushes the room far back. *Aware* keeps the world audible and dips it only while someone is speaking. *Calm* softens everything. |
 | **Sounds that matter** | Ten alert types (siren, alarm, vehicle horn, doorbell, knock, phone, baby crying, shouting, dog, breaking glass), each switchable. An alert shows a banner, vibrates the phone and is written to a history. |
 | **Let-through** | While an alert sound lasts, the surroundings are opened up again so the sound itself is heard, then closed. |
+| **Captions** | Each sentence is shown as text a moment after it is spoken. |
+| **Translation** | Captions are translated between nine languages (English, Indonesian, Spanish, French, German, Chinese, Arabic, Hindi, Vietnamese). |
+| **Read aloud** | The translation can be spoken into your earphones; the live sound is turned down while it speaks. |
 | **Voice clarity** | Adjustable boost of the frequency range that carries consonants. |
 | **Hearing protection** | A limiter on the output, so a sudden loud sound is never passed on louder than the volume you set. |
-| **Private by design** | Both neural networks run locally. The app keeps working with the network switched off once it has loaded. |
+| **Private by design** | Every model runs locally. The app keeps working with the network switched off once the models have been downloaded. |
 
 ## How it works
 
@@ -62,12 +74,41 @@ microphone ─► voice engine ─┬─ voice ────────► gain 
   Related classes are combined into alert groups; a group must be clearly the strongest
   and either very confident or present in two of the last three windows before the user
   is interrupted.
+- **Speech to text.** [Whisper](https://github.com/openai/whisper) (base, multilingual)
+  runs through Transformers.js in a web worker. The voice engine's speech detector cuts
+  the stream into sentences at pauses. Whisper is given the untouched sound for each
+  sentence rather than the cleaned-up voice layer, because that proved more accurate (see
+  below). The encoder runs on the graphics chip (WebGPU) where there is one.
+- **Translation.** The browser's built-in translator is used where it exists and responds
+  (Chrome on desktop); otherwise an [OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT)
+  model for the language pair is downloaded and run locally, going through English when
+  neither language is English.
+- **Text to speech.** The device's own voices, through the Web Speech API.
 - **Delay.** The voice engine adds about 30 ms. The device's own audio path comes on top
   of that, and Bluetooth earphones add considerably more; wired earphones give the best
   result.
 
 Source layout: `src/worklet/aura-processor.js` (voice engine), `src/engine.js` (audio
-graph and modes), `src/detector.js` and `src/sounds.js` (alerts), `src/main.js` (interface).
+graph and modes), `src/detector.js` and `src/sounds.js` (alerts), `src/interpreter.js` and
+`src/language-worker.js` (captions, translation, speech), `src/main.js` (interface).
+
+## Why these engines
+
+Each stage uses the cheapest engine that does the job: all of them are free, run on the
+device, and are licensed for commercial use. Paid cloud services are more accurate and
+faster on weak devices, at a running cost per minute or per character; the prices below
+are from public comparisons dated late 2026 and should be checked before relying on them.
+
+| Stage | In this app (free, on device) | Paid alternative, if quality must go up |
+|---|---|---|
+| Detect sounds | YAMNet | — |
+| Remove background, focus on voice | RNNoise | Larger neural denoisers (need a server or a native app) |
+| Speech to text | Whisper base | Hosted Whisper on Groq (about $0.02–0.04 per hour), ElevenLabs Scribe (about $0.20 per hour), Deepgram Nova-3 (about $0.26 per hour), OpenAI transcription (about $0.27–0.36 per hour) |
+| Translation | Browser built-in translator, or OPUS-MT | A large language model or a cloud translation service |
+| Text to speech | The device's own voices | Google Cloud standard voices (about $4 per million characters), OpenAI or Azure (about $15), ElevenLabs (about $40–80) |
+
+A cloud engine cannot be called safely from a static page, because the page would have to
+contain the secret key. Adding one means adding a small server in between.
 
 ## Measured results
 
@@ -85,7 +126,35 @@ Alerts on the demo scenes, checked in Chrome on a Windows laptop: horn, siren, p
 smoke alarm are each raised within about two seconds of the sound starting, and the café
 scene raises none.
 
+Captions on the same scenes (English speech, translated to Indonesian with OPUS-MT, on a
+laptop with an NVIDIA graphics chip):
+
+| Scene | Recognised from the untouched sound | Recognised from the cleaned-up voice layer |
+|---|---|---|
+| Home | Correct | Correct |
+| Street | Correct | One error ("green light" heard as "flight") |
+| Café | Meaning kept, small wording differences ("were good" for "look good") | Wrong in a way that reverses the meaning ("the results weren't good") and loses the last sentence |
+
+This is why recognition uses the untouched sound. A caption appeared 2 to 6 seconds after
+the end of a sentence (recognition) plus 0.5 to 2 seconds (translation). Without a
+graphics chip the same sentence took 13 seconds to recognise.
+
 ## Limits, stated plainly
+
+- **Captions can be wrong, and a wrong caption can mislead.** The table above shows a
+  meaning-reversing error. Do not rely on captions or translations for medical, legal or
+  safety decisions.
+- **Captions arrive after the sentence, not during it**, and need a device with a
+  graphics chip to keep up. On phones and older laptops they will lag badly.
+- **The first use needs a large download**: about 95 MB for speech, plus about 105 MB per
+  translation direction when the browser has no translator of its own.
+- **Read-aloud depends on the voices installed on the device.** If there is no voice for
+  the language, the translation is shown but not spoken. Some browsers offer online
+  voices; with those, the translated text (not the audio) is sent to the browser vendor.
+- **The spoken language must be chosen by hand**; it is not detected automatically.
+- **Not yet tested:** the browser's built-in translator, read-aloud, and any spoken
+  language other than English. The test browser could not run the first two, and the demo
+  clips are English.
 
 - **Competing voices are the hard case.** The voice engine removes noise well and other
   people's speech only partly, as the café figure shows. It does not yet follow one
@@ -107,7 +176,9 @@ scene raises none.
   denoiser's upstream weights are licensed for non-commercial use only and both are too
   large to run in real time in a browser; they need retraining on permissively licensed
   data and distilling to a small streaming model.
-- Live captions on the voice layer, on device.
+- Faster captions: a streaming speech model, so text appears while the person is speaking.
+- An optional cloud tier for speech, translation and voices, for devices too weak to run
+  the models.
 - A personal hearing profile, set with a short in-app listening check.
 - Following one chosen speaker in a group.
 - A native app for lower delay, and integration with hearing devices.
@@ -143,7 +214,11 @@ npm run demo-audio   # rebuild the demo scenes (Windows, Python with numpy, scip
 | RNNoise (Xiph.Org, Mozilla), via `@jitsi/rnnoise-wasm` | BSD 3-Clause; wrapper Apache 2.0 |
 | YAMNet (Google) | Apache 2.0 |
 | MediaPipe Tasks Audio (Google) | Apache 2.0 |
+| Whisper (OpenAI), ONNX conversion by the ONNX community | MIT |
+| OPUS-MT (Helsinki-NLP), ONNX conversion by Xenova | CC BY 4.0 (attribution required) |
+| Transformers.js and ONNX Runtime Web | Apache 2.0, MIT |
 | Vite (build tool only) | MIT |
 
-All of these allow commercial use. The demo audio is generated by `tools/` from Windows
+All of these allow commercial use. The speech and translation models are downloaded from
+the Hugging Face Hub the first time they are needed, and cached by the browser. The demo audio is generated by `tools/` from Windows
 built-in voices and synthesised sounds.

@@ -41,6 +41,15 @@ class AuraProcessor extends AudioWorkletProcessor {
     this.sumVoice = 0;
     this.sumAmbient = 0;
     this.maxVad = 0;
+
+    // When captions are on, the voice layer (and the matching raw input) is also handed
+    // to the main thread for speech recognition.
+    this.feed = false;
+    this.feedVoice = new Float32Array(FRAME * METER_FRAMES);
+    this.feedRaw = new Float32Array(FRAME * METER_FRAMES);
+    this.port.onmessage = (event) => {
+      if (event.data.type === 'feed') this.feed = event.data.on;
+    };
   }
 
   processFrame() {
@@ -57,12 +66,15 @@ class AuraProcessor extends AudioWorkletProcessor {
     history.set(frame, ENGINE_DELAY);
 
     let w = this.writePos;
+    const feedOffset = this.meterFrames * FRAME;
     for (let i = 0; i < FRAME; i++) {
       const voice = heap[base + i] / 32768;
       const raw = history[i];
       const ambient = raw - voice;
       this.voiceFifo[w] = voice;
       this.ambientFifo[w] = ambient;
+      this.feedVoice[feedOffset + i] = voice;
+      this.feedRaw[feedOffset + i] = raw;
       w = (w + 1) % FIFO_SIZE;
       this.sumRaw += raw * raw;
       this.sumVoice += voice * voice;
@@ -81,6 +93,11 @@ class AuraProcessor extends AudioWorkletProcessor {
         voice: Math.sqrt(this.sumVoice / n),
         ambient: Math.sqrt(this.sumAmbient / n),
       });
+      if (this.feed) {
+        const voice = this.feedVoice.slice();
+        const raw = this.feedRaw.slice();
+        this.port.postMessage({ type: 'speech', voice, raw, vad: this.maxVad }, [voice.buffer, raw.buffer]);
+      }
       this.meterFrames = 0;
       this.sumRaw = this.sumVoice = this.sumAmbient = 0;
       this.maxVad = 0;

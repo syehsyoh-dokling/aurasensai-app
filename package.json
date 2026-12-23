@@ -12,6 +12,7 @@
     "demo-audio": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/tts.ps1 && python tools/make_demo_audio.py"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "@jitsi/rnnoise-wasm": "^0.2.1",
     "@mediapipe/tasks-audio": "^1.5.0"
   },

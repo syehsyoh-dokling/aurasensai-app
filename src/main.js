@@ -2,6 +2,7 @@ import './style.css';
 import { Engine, MODES } from './engine.js';
 import { Detector } from './detector.js';
 import { ALERTS, DEFAULT_ENABLED } from './sounds.js';
+import { Interpreter, Speaker, LANGUAGES } from './interpreter.js';
 
 const $ = (id) => document.getElementById(id);
 const base = import.meta.env.BASE_URL;
@@ -53,8 +54,14 @@ const prefs = {
   volume: 0.8,
   letThrough: true,
   alerts: DEFAULT_ENABLED,
+  sourceLanguage: 'en',
+  targetLanguage: 'id',
+  readAloud: false,
   ...saved,
 };
+for (const key of ['sourceLanguage', 'targetLanguage']) {
+  if (!LANGUAGES.some((l) => l.code === prefs[key])) prefs[key] = key === 'sourceLanguage' ? 'en' : 'id';
+}
 if (!MODES[prefs.mode]) prefs.mode = 'conversation';
 if (!SOURCES.some((s) => s.id === prefs.source)) prefs.source = 'cafe';
 const savePrefs = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
@@ -101,6 +108,8 @@ async function start() {
   $('power').disabled = true;
   try {
     detector.reset();
+    interpreter.reset();
+    speaker.stop();
     engine.setAlertActive(false);
     history.length = 0;
     if (source.clip) await engine.startClip(base + source.clip);
@@ -291,6 +300,119 @@ detector.addEventListener('labels', (event) => {
 });
 engine.addEventListener('tap', (event) => detector.push(event.detail));
 
+// ---- captions and translation ------------------------------------------------------
+
+const interpreter = new Interpreter();
+const speaker = new Speaker();
+// ?mt=local skips the browser's translator, to exercise the downloaded model.
+// ?stt=cpu keeps speech recognition off the graphics chip.
+const query = new URLSearchParams(location.search);
+interpreter.forceLocalTranslation = query.get('mt') === 'local';
+interpreter.forceProcessor = query.get('stt') === 'cpu';
+interpreter.source = prefs.sourceLanguage;
+interpreter.target = prefs.targetLanguage;
+
+function renderLanguages() {
+  for (const [id, key] of [
+    ['sourceLanguage', 'sourceLanguage'],
+    ['targetLanguage', 'targetLanguage'],
+  ]) {
+    $(id).replaceChildren(...LANGUAGES.map((l) => new Option(l.name, l.code, false, l.code === prefs[key])));
+  }
+  $('readAloud').checked = prefs.readAloud;
+  renderVoiceNote();
+}
+
+function renderVoiceNote() {
+  const language = LANGUAGES.find((l) => l.code === prefs.targetLanguage);
+  const missing = prefs.readAloud && !speaker.hasVoice(language.code);
+  $('voiceNote').hidden = !missing;
+  $('voiceNote').textContent = missing
+    ? `This device has no ${language.name} voice installed, so translations are shown but not spoken. Add one in the system's speech settings.`
+    : '';
+}
+speechSynthesis.addEventListener?.('voiceschanged', renderVoiceNote);
+
+async function languagesChanged() {
+  prefs.sourceLanguage = $('sourceLanguage').value;
+  prefs.targetLanguage = $('targetLanguage').value;
+  savePrefs();
+  renderVoiceNote();
+  try {
+    await interpreter.setLanguages(prefs.sourceLanguage, prefs.targetLanguage);
+  } catch (error) {
+    $('captionStatus').textContent = `Could not prepare that language pair: ${error.message}`;
+  }
+}
+$('sourceLanguage').addEventListener('change', languagesChanged);
+$('targetLanguage').addEventListener('change', languagesChanged);
+$('readAloud').addEventListener('change', (event) => {
+  prefs.readAloud = event.target.checked;
+  savePrefs();
+  renderVoiceNote();
+  if (!prefs.readAloud) speaker.stop();
+});
+
+$('captionsOn').addEventListener('change', async (event) => {
+  const on = event.target.checked;
+  engine.setSpeechFeed(on);
+  if (!on) {
+    speaker.stop();
+    $('captionStatus').textContent = 'Captions are off.';
+    return;
+  }
+  try {
+    await interpreter.load();
+  } catch (error) {
+    console.error(error);
+    $('captionStatus').textContent = `Could not load the speech model: ${error.message}`;
+    event.target.checked = false;
+    engine.setSpeechFeed(false);
+  }
+});
+
+interpreter.addEventListener('status', (event) => {
+  $('captionStatus').textContent = event.detail.text;
+});
+
+const captionNodes = new Map();
+interpreter.addEventListener('caption', (event) => {
+  const entry = event.detail;
+  const list = $('captions');
+  if (list.querySelector('.muted')) list.replaceChildren();
+  let item = captionNodes.get(entry.id);
+  if (!item) {
+    item = document.createElement('li');
+    captionNodes.set(entry.id, item);
+    list.querySelector('.latest')?.classList.remove('latest');
+    item.className = 'latest';
+    list.prepend(item);
+    while (list.children.length > 20) list.lastChild.remove();
+  }
+  const main = document.createElement('div');
+  main.className = 'main';
+  main.textContent = entry.translated ?? entry.original;
+  main.lang = entry.translated ? prefs.targetLanguage : prefs.sourceLanguage;
+  item.replaceChildren(main);
+  if (entry.translated) {
+    const sub = document.createElement('div');
+    sub.className = 'sub';
+    sub.textContent = entry.original;
+    sub.lang = prefs.sourceLanguage;
+    item.append(sub);
+    if (prefs.readAloud) speaker.speak(entry.translated, prefs.targetLanguage);
+  }
+});
+
+// While a translation is being spoken, turn the live sound down and stop listening, so
+// the app does not transcribe its own voice.
+speaker.addEventListener('speaking', (event) => {
+  engine.setDucked(event.detail);
+  interpreter.muted = event.detail;
+  if (event.detail) interpreter.reset();
+});
+engine.addEventListener('speech', (event) => interpreter.push(event.detail));
+
 // ---- live scope --------------------------------------------------------------------
 
 const history = [];
@@ -361,7 +483,8 @@ renderSources();
 renderCompare();
 renderModes();
 renderAlertList();
+renderLanguages();
 requestAnimationFrame(drawScope);
 
 // Lets the test tools and curious developers poke at the running app.
-window.aurasensai = { engine, detector, history };
+window.aurasensai = { engine, detector, history, interpreter, speaker };
