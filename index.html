@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1220" />
+    <meta name="description" content="AURASENSAI turns any phone or laptop and a pair of earphones into a selective listening aid: voices up, background down, and alerts for the sounds that matter. Everything runs on your device." />
+    <title>AURASENSAI — Hear what matters</title>
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+  </head>
+  <body>
+    <div id="banner" class="banner" role="alert" aria-live="assertive" hidden></div>
+
+    <header class="top">
+      <div class="brand">
+        <img src="./icon.svg" alt="" width="40" height="40" />
+        <div>
+          <h1>AURASENSAI</h1>
+          <p>Hear what matters. Ignore what doesn't.</p>
+        </div>
+      </div>
+      <p class="privacy" title="Audio is processed in this browser tab and is never uploaded or stored.">
+        <span aria-hidden="true">🔒</span> Runs on this device. Your audio is never uploaded.
+      </p>
+    </header>
+
+    <main>
+      <div class="column">
+        <section class="card" aria-labelledby="sourceTitle">
+          <h2 id="sourceTitle">Listen to</h2>
+          <div class="sources" role="radiogroup" aria-labelledby="sourceTitle" id="sources"></div>
+          <p class="note" id="sourceNote"></p>
+          <button id="power" class="power" type="button">Start listening</button>
+          <p class="error" id="error" role="alert" hidden></p>
+        </section>
+
+        <section class="card" aria-labelledby="focusTitle">
+          <div class="row between">
+            <h2 id="focusTitle">What you hear</h2>
+            <div class="segmented" role="group" aria-label="Compare" id="compare">
+              <button type="button" data-enhanced="false" aria-pressed="false">Original</button>
+              <button type="button" data-enhanced="true" aria-pressed="true">AURASENSAI</button>
+            </div>
+          </div>
+
+          <canvas id="scope" width="900" height="260" aria-label="Live levels of voice and surroundings" role="img"></canvas>
+          <div class="legend">
+            <span><i class="swatch voice"></i>Voice</span>
+            <span><i class="swatch ambient"></i>Surroundings</span>
+            <span><i class="swatch original"></i>Original level</span>
+            <span class="pill" id="speaking">No voice</span>
+          </div>
+
+          <h3>Listening mode</h3>
+          <div class="modes" role="radiogroup" aria-label="Listening mode" id="modes"></div>
+          <p class="note" id="modeHint"></p>
+
+          <label class="slider">
+            <span>Surroundings <output id="ambientOut"></output></span>
+            <input id="ambient" type="range" min="-40" max="0" step="1" />
+          </label>
+          <label class="slider">
+            <span>Voice clarity <output id="clarityOut"></output></span>
+            <input id="clarity" type="range" min="0" max="100" step="5" />
+          </label>
+          <label class="slider">
+            <span>Volume <output id="volumeOut"></output></span>
+            <input id="volume" type="range" min="0" max="100" step="5" />
+          </label>
+        </section>
+      </div>
+
+      <div class="column">
+        <section class="card" aria-labelledby="alertsTitle">
+          <div class="row between">
+            <h2 id="alertsTitle">Sounds that matter</h2>
+            <span class="pill" id="detectorStatus">Starts with listening</span>
+          </div>
+          <p class="note">
+            When one of these is heard you get a visual alert and a vibration, even while the surroundings are turned down.
+          </p>
+          <label class="switch">
+            <input id="letThrough" type="checkbox" />
+            <span>Also let the sound itself through while it lasts</span>
+          </label>
+          <div class="alerts" id="alertList"></div>
+
+          <h3>Hearing right now</h3>
+          <div class="chips" id="labels"><span class="muted">Nothing yet</span></div>
+
+          <div class="row between">
+            <h3>Alert history</h3>
+            <button type="button" class="link" id="clearLog">Clear</button>
+          </div>
+          <ol class="log" id="log"><li class="muted">No alerts yet</li></ol>
+        </section>
+
+        <section class="card about">
+          <h2>How it works</h2>
+          <ol>
+            <li><b>Split.</b> A neural network separates the incoming sound into a voice layer and a surroundings layer, 100 times a second.</li>
+            <li><b>Rebalance.</b> You decide how much of each layer reaches your ears. A limiter keeps sudden sounds from getting too loud.</li>
+            <li><b>Watch.</b> A second network recognises alarms, sirens, doorbells and other chosen sounds, and brings them to your attention.</li>
+          </ol>
+          <p class="note">
+            AURASENSAI is an assistive listening app, not a medical device, and does not replace a hearing aid or a hearing test.
+            Use earphones when listening through the microphone. Alerts can be missed or raised in error, so do not rely on them as your only safety warning.
+          </p>
+        </section>
+      </div>
+    </main>
+
+    <footer>AURASENSAI · v0.1 · Voice engine: RNNoise · Sound recognition: YAMNet · Both run locally in your browser.</footer>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
