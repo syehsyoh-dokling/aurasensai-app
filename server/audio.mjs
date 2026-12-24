@@ -62,9 +62,27 @@ export async function loadRnnoise() {
   return rnnoiseModule;
 }
 
+// The cleaned frame comes out this many samples after the sound went in (two filters plus
+// RNNoise's own look-ahead: 1007 samples at 48 kHz).
+const CLEAN_DELAY = 336;
+
+/**
+ * How the "leave clean sound alone" guard is set. It watches what share of the sound's
+ * energy the denoiser is removing. Below `low` there is little noise, and the original
+ * sound is passed through untouched, because cleaning already-clean speech only harms it.
+ * Above `high` the cleaned sound is used in full. In between the two are blended.
+ */
+export const DEFAULT_GUARD = { low: 0.1, high: 0.3 };
+
 /** One RNNoise instance for one device. Feed it 160-sample frames at 16 kHz. */
 export class Denoiser {
-  constructor(mod) {
+  /** `guard`: { low, high } as above, or null to always output the cleaned sound. */
+  constructor(mod, guard = DEFAULT_GUARD) {
+    this.guard = guard;
+    this.past = new Float32Array(CLEAN_DELAY + FRAME_16K); // recent input, to line up with the output
+    this.keptEnergy = 0;
+    this.removedEnergy = 0;
+    this.blend = 1; // 1 = cleaned sound, 0 = original sound
     this.mod = mod;
     this.state = mod._rnnoise_create();
     this.ptr = mod._malloc(FRAME_48K * 4);
@@ -87,7 +105,36 @@ export class Denoiser {
     heap = mod.HEAPF32.subarray(ptr >> 2, (ptr >> 2) + FRAME_48K);
     for (let i = 0; i < FRAME_48K; i++) this.cleanWide[i] = heap[i] / 32768;
     this.down.run(this.cleanWide, out, 3, 1);
+    this.past.copyWithin(0, FRAME_16K);
+    this.past.set(frame, CLEAN_DELAY);
+    if (this.guard) this.protect(out);
     return vad;
+  }
+
+  /** Blends the original sound back in when the denoiser is finding little to remove. */
+  protect(out) {
+    const original = this.past; // original[i] is the input that out[i] was made from
+    let kept = 0;
+    let removed = 0;
+    for (let i = 0; i < FRAME_16K; i++) {
+      const gone = original[i] - out[i];
+      kept += out[i] * out[i];
+      removed += gone * gone;
+    }
+    // Averaged over roughly a third of a second.
+    this.keptEnergy += 0.03 * (kept - this.keptEnergy);
+    this.removedEnergy += 0.03 * (removed - this.removedEnergy);
+    const share = this.removedEnergy / (this.keptEnergy + this.removedEnergy + 1e-9);
+    const wanted = Math.max(0, Math.min(1, (share - this.guard.low) / (this.guard.high - this.guard.low)));
+    // Turn the cleaning up quickly when noise appears, and down slowly when it goes.
+    const target = this.blend + (wanted > this.blend ? 0.5 : 0.04) * (wanted - this.blend);
+    const step = (target - this.blend) / FRAME_16K;
+    let blend = this.blend;
+    for (let i = 0; i < FRAME_16K; i++) {
+      blend += step;
+      out[i] = blend * out[i] + (1 - blend) * original[i];
+    }
+    this.blend = target;
   }
 
   destroy() {

@@ -63,11 +63,20 @@ shutil.copy2(WORK / "repo" / "server" / "audio.mjs", EVAL / "server")
 shutil.copy2(WORK / "repo" / "tools" / "evaluate-pairs.mjs", EVAL / "tools")
 (EVAL / "package.json").write_text('{"name":"eval","private":true,"type":"module"}')
 run(["npm", "install", "--no-audit", "--no-fund", "@jitsi/rnnoise-wasm@0.2.1"], cwd=EVAL, env=env)
-run(["node", "tools/evaluate-pairs.mjs", noisy, clean, WORK / "pairs.json"], cwd=EVAL, env=env)
 
-result = json.loads((WORK / "pairs.json").read_text())
-clips = result["clips"]
-gain = [c["after"] - c["before"] for c in clips]
+# The bare denoiser, the shipped guard setting, and two neighbours, side by side.
+SETTINGS = {"guard off": "off", "guard 0.1-0.3 (default)": "0.1,0.3", "guard 0.2-0.5": "0.2,0.5", "guard 0.3-0.6": "0.3,0.6"}
+jobs = {}
+for label, value in SETTINGS.items():
+    out = WORK / f"pairs_{len(jobs)}.json"
+    jobs[label] = (out, subprocess.Popen(["node", "tools/evaluate-pairs.mjs", str(noisy), str(clean), str(out)],
+                                         cwd=EVAL, env=dict(env, AURA_GUARD=value)))
+results = {}
+for label, (out, process) in jobs.items():
+    if process.wait() != 0:
+        raise SystemExit(f"scoring failed for {label}")
+    results[label] = json.loads(out.read_text())
+    out.unlink()
 
 
 def stats(rows):
@@ -83,50 +92,54 @@ def stats(rows):
     }
 
 
-summary = {"commit": commit, "skipped": result["skipped"], "audio_seconds": result["seconds"],
-           "ms_per_second_of_audio": result["msPerSecond"], "all": stats(clips)}
+first = next(iter(results.values()))
+summary = {"commit": commit, "skipped": first["skipped"], "audio_seconds": first["seconds"], "settings": {}}
 
 # By how noisy the clip was to begin with.
 bands = [("below 0 dB", -1e9, 0), ("0 to 5 dB", 0, 5), ("5 to 10 dB", 5, 10), ("10 to 15 dB", 10, 15), ("15 dB and up", 15, 1e9)]
-summary["by_input_si_sdr"] = {name: stats(rows) for name, lo, hi in bands
-                              if (rows := [c for c in clips if lo <= c["before"] < hi])}
 
 # By noise category, when the metadata says which one each clip has.
+by_id = {}
 meta_path = next(Path("/kaggle/input").rglob("validationMetadata.json"), None)
 if meta_path:
     meta = json.loads(meta_path.read_text(encoding="utf-8", errors="replace"))
     rows = meta if isinstance(meta, list) else list(meta.values())
-    summary["metadata_fields"] = sorted(rows[0].keys()) if rows and isinstance(rows[0], dict) else []
-    by_id = {}
     for r in rows:
         if isinstance(r, dict):
             name = str(r.get("segmentFileName") or r.get("clip_id") or r.get("id") or "")
             by_id[name[:-4] if name.lower().endswith(".wav") else name] = r
 
-    def categories(record):
-        found = set()
-        value = record.get("NoiseCategory")
-        if isinstance(value, list):
-            found.update(str(v) for v in value)
-        elif isinstance(value, str) and value:
-            found.add(value)
-        for key in ("NoiseSubCategoryTimeStamp", "noiseEvents", "events"):
-            for event in record.get(key) or []:
-                if isinstance(event, dict) and event.get("category"):
-                    found.add(str(event["category"]))
-        return found
 
+
+def categories(record):
+    found = set()
+    value = record.get("NoiseCategory")
+    if isinstance(value, list):
+        found.update(str(v) for v in value)
+    elif isinstance(value, str) and value:
+        found.add(value)
+    for event in record.get("NoiseSubCategoryTimeStamp") or []:
+        if isinstance(event, dict) and event.get("category"):
+            found.add(str(event["category"]))
+    return found
+
+
+for label, result in results.items():
+    clips = result["clips"]
+    entry = {"ms_per_second_of_audio": result["msPerSecond"], "all": stats(clips)}
+    entry["by_input_si_sdr"] = {name: stats(rows) for name, lo, hi in bands
+                                if (rows := [c for c in clips if lo <= c["before"] < hi])}
     groups = defaultdict(list)
     for c in clips:
         for cat in categories(by_id.get(c["id"], {})):
             groups[cat].append(c)
-    summary["by_noise_category"] = {cat: stats(rows) for cat, rows in sorted(groups.items()) if len(rows) >= 5}
+    entry["by_noise_category"] = {cat: stats(rows) for cat, rows in sorted(groups.items()) if len(rows) >= 5}
+    summary["settings"][label] = entry
 
 (WORK / "vaani_eval_summary.json").write_text(json.dumps(summary, indent=1))
 print(json.dumps(summary, indent=1))
 
 # Leave only numbers behind: no audio, no clone, no per-clip file names.
-(WORK / "pairs.json").unlink()
 shutil.rmtree(WORK / "repo", ignore_errors=True)
 shutil.rmtree(EVAL, ignore_errors=True)
 shutil.rmtree(WORK / "node-v22.11.0-linux-x64", ignore_errors=True)

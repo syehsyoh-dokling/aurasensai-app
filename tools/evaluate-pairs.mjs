@@ -5,7 +5,7 @@
 //   node tools/evaluate-pairs.mjs <noisy folder> <clean folder> <results.json>
 import fs from 'node:fs';
 import path from 'node:path';
-import { Denoiser, FRAME_16K, loadRnnoise } from '../server/audio.mjs';
+import { DEFAULT_GUARD, Denoiser, FRAME_16K, loadRnnoise } from '../server/audio.mjs';
 
 const [noisyDir, cleanDir, outFile] = process.argv.slice(2);
 if (!noisyDir || !cleanDir || !outFile) {
@@ -70,6 +70,10 @@ function siSdr(ref, est, lag) {
   return 10 * Math.log10(target / noise);
 }
 
+// AURA_GUARD=off scores the bare denoiser; AURA_GUARD=0.1,0.3 tries other guard settings.
+const setting = process.env.AURA_GUARD;
+const guard = setting === 'off' ? null : setting ? { low: Number(setting.split(',')[0]), high: Number(setting.split(',')[1]) } : DEFAULT_GUARD;
+
 const rnnoise = await loadRnnoise();
 const cleanFiles = new Map(fs.readdirSync(cleanDir).map((f) => [path.parse(f).name, f]));
 const rows = [];
@@ -90,7 +94,7 @@ for (const file of fs.readdirSync(noisyDir).sort()) {
     skipped++;
     continue;
   }
-  const denoiser = new Denoiser(rnnoise);
+  const denoiser = new Denoiser(rnnoise, guard);
   const out = new Float32Array(mix.length);
   const frame = new Float32Array(FRAME_16K);
   let speechFrames = 0;
@@ -107,11 +111,11 @@ for (const file of fs.readdirSync(noisyDir).sort()) {
 
   const before = siSdr(clean, mix, 0);
   const after = siSdr(clean, out, bestLag(clean, out, 600));
-  if (!Number.isFinite(before) || !Number.isFinite(after)) {
+  if (Number.isNaN(before) || !Number.isFinite(after)) {
     skipped++;
     continue;
   }
-  rows.push({ id: stem, seconds: +(mix.length / 16000).toFixed(2), before: +before.toFixed(2), after: +after.toFixed(2), speech: +(speechFrames / frames).toFixed(3) });
+  rows.push({ id: stem, seconds: +(mix.length / 16000).toFixed(2), before: Number.isFinite(before) ? +before.toFixed(2) : 99, after: +after.toFixed(2), speech: +(speechFrames / frames).toFixed(3) });
 }
 
 fs.writeFileSync(outFile, JSON.stringify({ clips: rows, skipped, seconds: Math.round(seconds), msPerSecond: +(busyMs / seconds).toFixed(1) }));
