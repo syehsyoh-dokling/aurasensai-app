@@ -74,6 +74,7 @@ sockets.on('connection', (socket, request) => {
       return refuse('Text messages must be JSON.');
     }
     if (message.type === 'ping') return send({ type: 'pong' });
+    if (message.type === 'enroll' && session) return session.enroll(message);
     if (message.type !== 'hello' && message.type !== 'config') return;
     if (!session) {
       if (message.type !== 'hello') return refuse('Say hello first.');

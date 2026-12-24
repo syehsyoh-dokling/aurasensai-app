@@ -4,7 +4,7 @@
 //   translation  : OPUS-MT, bridging through English
 //   text → speech: MMS-TTS locally (research licence), or Google Cloud TTS with an API key
 import os from 'node:os';
-import { pipeline } from '@huggingface/transformers';
+import { AutoModel, AutoModelForAudioFrameClassification, AutoProcessor, pipeline } from '@huggingface/transformers';
 
 export const LANGUAGES = {
   en: 'english',
@@ -26,6 +26,14 @@ const GOOGLE_LOCALES = { en: 'en-US', id: 'id-ID', es: 'es-ES', fr: 'fr-FR', de:
 // one (measured: 0.27 s against 1.1 s per window) and caught the demo sounds more firmly.
 const SOUND_MODEL = 'Xenova/ast-finetuned-audioset-16-16-0.442';
 const SPEECH_MODEL = 'onnx-community/whisper-base';
+// Who is speaking: pyannote finds where one voice stops and another starts (MIT), and
+// WeSpeaker turns a stretch of speech into a voice fingerprint (CC BY 4.0).
+const TURN_MODEL = 'onnx-community/pyannote-segmentation-3.0';
+const VOICE_MODEL = 'onnx-community/wespeaker-voxceleb-resnet34-LM';
+const RATE = 16000;
+const TURN_WINDOW = 10 * RATE; // the turn model looks at ten seconds at a time
+const SAME_TURN_GAP = 1.0; // pauses shorter than this do not end a person's turn
+const MIN_TURN = 0.3; // seconds; shorter blips are dropped
 
 // Alerts are the safety feature, so the language models never get the whole processor.
 // The classifier gets up to four cores; text (speech recognition, translation) and voices
@@ -78,7 +86,16 @@ export class Engines {
       this.sound = await pipeline('audio-classification', SOUND_MODEL, { dtype: 'q8', session_options: ALERT_THREADS });
       this.labels = this.sound.model.config.id2label;
     } else if (role === 'language') {
-      this.speech = await pipeline('automatic-speech-recognition', SPEECH_MODEL, { dtype: 'q8', session_options: LANGUAGE_THREADS });
+      // One thread each: these two are small, and extra thread pools in the same worker
+      // slow speech recognition down while they wait.
+      const small = { dtype: 'fp32', session_options: { intraOpNumThreads: 1 } };
+      [this.speech, this.turnProcessor, this.turnModel, this.voiceProcessor, this.voiceModel] = await Promise.all([
+        pipeline('automatic-speech-recognition', SPEECH_MODEL, { dtype: 'q8', session_options: LANGUAGE_THREADS }),
+        AutoProcessor.from_pretrained(TURN_MODEL),
+        AutoModelForAudioFrameClassification.from_pretrained(TURN_MODEL, small),
+        AutoProcessor.from_pretrained(VOICE_MODEL),
+        AutoModel.from_pretrained(VOICE_MODEL, small),
+      ]);
     }
     this.log(`${role} models ready in ${((performance.now() - started) / 1000).toFixed(1)} s`);
   }
@@ -95,6 +112,51 @@ export class Engines {
         if (p > 0.05) scores.set(this.labels[i], p);
       }
       return scores;
+    });
+  }
+
+  async fingerprint(audio) {
+    const inputs = await this.voiceProcessor(audio);
+    const output = await this.voiceModel(inputs);
+    return Float32Array.from(Object.values(output)[0].data);
+  }
+
+  /** A voice fingerprint for a stretch of one person's speech (used to enrol the wearer). */
+  embed(audio) {
+    return this.speechQueue(() => this.fingerprint(audio));
+  }
+
+  /**
+   * Splits a sentence-sized piece of audio into turns, one per stretch of one voice, and
+   * fingerprints each: [{ start, end, overlap, voice }], times in seconds from its start.
+   */
+  analyse(audio) {
+    return this.speechQueue(async () => {
+      const started = performance.now();
+      const turns = [];
+      for (let offset = 0; offset < audio.length; offset += TURN_WINDOW) {
+        const chunk = audio.subarray(offset, Math.min(audio.length, offset + TURN_WINDOW));
+        if (chunk.length < RATE / 2) continue;
+        const inputs = await this.turnProcessor(chunk);
+        const { logits } = await this.turnModel(inputs);
+        for (const piece of this.turnProcessor.post_process_speaker_diarization(logits, chunk.length)[0]) {
+          if (piece.id === 0) continue; // nobody speaking
+          const start = offset / RATE + piece.start;
+          const end = offset / RATE + piece.end;
+          const last = turns.at(-1);
+          // Classes 1-3 are single voices (numbered per window); 4-6 are two at once.
+          if (last && last.window === offset && last.voiceId === piece.id && start - last.end < SAME_TURN_GAP) last.end = end;
+          else turns.push({ window: offset, voiceId: piece.id, start, end, overlap: piece.id > 3 });
+        }
+      }
+      const result = [];
+      for (const turn of turns) {
+        if (turn.end - turn.start < MIN_TURN) continue;
+        const voice = await this.fingerprint(audio.subarray(Math.round(turn.start * RATE), Math.round(turn.end * RATE)));
+        result.push({ start: turn.start, end: turn.end, overlap: turn.overlap, voice });
+      }
+      if (process.env.AURA_DEBUG) this.log(`turns: ${Math.round(performance.now() - started)} ms for ${(audio.length / RATE).toFixed(1)} s, ${turns.map((t) => `${t.voiceId}:${t.start.toFixed(2)}-${t.end.toFixed(2)}`).join(' ')}`);
+      return result;
     });
   }
 

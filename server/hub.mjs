@@ -55,6 +55,14 @@ export class EngineHub {
     return this.sound.call('classify', clip);
   }
 
+  analyse(audio) {
+    return this.language.call('analyse', audio);
+  }
+
+  embed(audio) {
+    return this.language.call('embed', audio);
+  }
+
   transcribe(audio, source) {
     return this.language.call('transcribe', audio, source);
   }

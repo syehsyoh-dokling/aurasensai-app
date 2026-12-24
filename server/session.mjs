@@ -4,6 +4,7 @@ import { ALERTS, DEFAULT_ENABLED } from '../src/sounds.js';
 import { scoreAlerts } from '../src/alert-scoring.js';
 import { Denoiser, DEVICE_RATE, FRAME_16K, floatToPcm16, pcm16ToFloat, resample } from './audio.mjs';
 import { LANGUAGES } from './engines.mjs';
+import { Conversation, decodeVoice, encodeVoice } from './conversation.mjs';
 
 // Downstream binary frames start with one byte saying what they carry.
 export const TAG_CLEAN = 0x01; // live audio with the background removed
@@ -12,8 +13,9 @@ export const TAG_SPEECH = 0x02; // synthesised speech (a translated sentence)
 const FRAMES_PER_SECOND = DEVICE_RATE / FRAME_16K;
 const PRE_ROLL = 0.4 * FRAMES_PER_SECOND; // keep this much before speech starts
 const END_SILENCE = 0.65 * FRAMES_PER_SECOND; // a pause this long ends the sentence
-const MIN_SPEECH = 0.35 * FRAMES_PER_SECOND;
+const MIN_SPEECH = 0.2 * FRAMES_PER_SECOND; // short enough for a one-word reply; the turn model drops what is not a voice
 const MAX_SENTENCE = 12 * FRAMES_PER_SECOND;
+const TURN_PADDING = 0.15; // seconds kept either side of a turn, so words are not clipped
 const MAX_WAITING = 3; // sentences queued for recognition before the oldest is dropped
 
 const SOUND_WINDOW = 3 * DEVICE_RATE; // classify the last three seconds…
@@ -47,9 +49,20 @@ export class Session {
     this.classifying = false;
     this.alertState = new Map(ALERTS.map((a) => [a.id, { hits: [], lastHeard: 0, lastFired: -Infinity }]));
     this.closed = false;
+
+    this.conversation = null; // made at the first hello
+    this.frames = 0; // 10 ms frames received: the conversation's clock
+    this.gapEnergy = 0;
+    this.gapFrames = 0;
+    this.enrolment = null;
   }
 
   async configure(message) {
+    if (!this.conversation) {
+      this.conversation = new Conversation(message.account ?? message.device);
+      // A device that enrolled the wearer before can send the fingerprint back instead of enrolling again.
+      if (message.voiceprint) this.conversation.self = decodeVoice(message.voiceprint);
+    }
     const next = { ...this.config };
     if (message.source in LANGUAGES) next.source = message.source;
     if (message.target in LANGUAGES) next.target = message.target;
@@ -58,7 +71,28 @@ export class Session {
     this.config = next;
     const voice = next.speak && this.engines.canSpeak(next.target);
     if (next.captions) await this.engines.prepare(next.source, next.target, voice);
-    this.send({ type: 'ready', session: this.id, sampleRate: DEVICE_RATE, ...next, voice });
+    this.send({ type: 'ready', session: this.id, conversation: this.conversation.id, sampleRate: DEVICE_RATE, ...next, voice, ownVoiceKnown: Boolean(this.conversation.self) });
+  }
+
+  /** The wearer is about to speak alone for a few seconds, so their voice can be learned. */
+  enroll(message) {
+    const seconds = Math.max(3, Math.min(15, Number(message.seconds) || 6));
+    this.enrolment = { frames: [], need: seconds * FRAMES_PER_SECOND };
+  }
+
+  async finishEnrolment() {
+    const { frames } = this.enrolment;
+    this.enrolment = null;
+    const audio = new Float32Array(frames.length * FRAME_16K);
+    frames.forEach((f, i) => audio.set(f, i * FRAME_16K));
+    try {
+      const voice = await this.engines.embed(audio);
+      this.conversation.self = voice;
+      // The fingerprint goes back to the device; the server keeps it only for this conversation.
+      this.send({ type: 'enrolled', conversation: this.conversation.id, seconds: Number((audio.length / DEVICE_RATE).toFixed(1)), voiceprint: encodeVoice(voice) });
+    } catch (error) {
+      this.send({ type: 'error', message: 'Could not learn the voice: ' + error.message });
+    }
   }
 
   /** Raw bytes from the device, any length. */
@@ -81,7 +115,28 @@ export class Session {
         this.cleanBatch = [];
       }
     }
+    this.frames++;
     this.listenForSounds(raw);
+    // The level between words is the steady background. Once a second, see if one has settled in.
+    if (vad < 0.3) {
+      let energy = 0;
+      for (let i = 0; i < raw.length; i++) energy += raw[i] * raw[i];
+      this.gapEnergy += energy / raw.length;
+      this.gapFrames++;
+    }
+    if (this.frames % FRAMES_PER_SECOND === 0) {
+      const level = this.gapFrames >= 20 ? 10 * Math.log10(this.gapEnergy / this.gapFrames + 1e-12) : null;
+      this.gapEnergy = 0;
+      this.gapFrames = 0;
+      const sound = this.conversation.background(level);
+      if (sound) this.send({ type: 'sound', conversation: this.conversation.id, ...sound, ref: this.conversation.ref(sound.label), at: this.seconds(), play: false });
+    }
+    if (this.enrolment) {
+      // Only frames with speech in them go into the wearer's voice sample.
+      if (vad > 0.5) this.enrolment.frames.push(raw);
+      if (--this.enrolment.need <= 0) this.finishEnrolment();
+      return;
+    }
     if (this.config.captions) this.segment(raw, vad > 0.5 && this.isForeground());
   }
 
@@ -127,6 +182,11 @@ export class Session {
     if (this.closed) return;
     const groups = scoreAlerts(scores);
     const now = performance.now();
+    // Name every non-speech source (N = comes and goes, B = stays). They are reported so the
+    // device can log them, and marked as not for the wearer's ears.
+    for (const sound of this.conversation.hear(scores, now)) {
+      this.send({ type: 'sound', conversation: this.conversation.id, ...sound, ref: this.conversation.ref(sound.label), at: this.seconds(), play: false });
+    }
     for (const alert of ALERTS) {
       const state = this.alertState.get(alert.id);
       const score = groups.get(alert.id);
@@ -137,7 +197,10 @@ export class Session {
       const confirmed = hit && (score >= INSTANT || state.hits.filter(Boolean).length >= 2);
       if (confirmed && this.config.alerts.includes(alert.id) && now - state.lastFired > REFIRE_MS) {
         state.lastFired = now;
-        this.send({ type: 'alert', id: alert.id, name: alert.name, urgent: alert.urgent, score: Number(score.toFixed(2)) });
+        const tag = { conversation: this.conversation.id, name: alert.name, score: Number(score.toFixed(2)), at: this.seconds() };
+        const { label, fresh } = this.conversation.confirm(alert.name, now);
+        if (fresh) this.send({ type: 'sound', ...tag, label, kind: 'noise', ref: this.conversation.ref(label), play: false });
+        this.send({ type: 'alert', ...tag, id: alert.id, urgent: alert.urgent, sound: label });
       }
     }
   }
@@ -168,9 +231,44 @@ export class Session {
     s.frames.forEach((f, i) => audio.set(f, i * FRAME_16K));
     // The talker stopped END_SILENCE ago (unless the sentence was cut at its maximum length).
     const ended = performance.now() - (s.silence / FRAMES_PER_SECOND) * 1000;
-    this.waiting.push({ audio, ended });
+    const at = (this.frames - s.frames.length) / FRAMES_PER_SECOND; // where in the conversation it began
+    this.waiting.push({ audio, ended, at });
     if (this.waiting.length > MAX_WAITING) this.waiting.shift();
     this.work();
+  }
+
+  /** Seconds since the conversation started. */
+  seconds() {
+    return Number((this.frames / FRAMES_PER_SECOND).toFixed(1));
+  }
+
+  /**
+   * Splits a piece of audio into turns and says whose each one is. Neighbouring turns by
+   * the same person are joined, so one sentence stays one caption.
+   */
+  async whoSpoke(audio) {
+    // No turns means the turn model heard no voice in it (a horn, a bang): nothing to caption.
+    const turns = await this.engines.analyse(audio);
+    const joined = [];
+    for (const turn of turns) {
+      const who = this.conversation.who(turn.voice, turn.end - turn.start);
+      if (process.env.AURA_DEBUG) this.log(`turn ${turn.start.toFixed(2)}-${turn.end.toFixed(2)} of ${(audio.length / DEVICE_RATE).toFixed(2)} s -> ${who.label} (${who.match.toFixed(2)})`);
+      const last = joined.at(-1);
+      if (last && last.who.label === who.label) {
+        last.end = turn.end;
+        last.overlap ||= turn.overlap;
+        last.who.certain ||= who.certain;
+      } else {
+        joined.push({ start: turn.start, end: turn.end, overlap: turn.overlap, who });
+      }
+    }
+    // Speech recognition gets everything up to the neighbouring turn, so a short first
+    // word that the turn model skipped ("Great.") is not lost.
+    joined.forEach((turn, i) => {
+      turn.from = i ? joined[i - 1].end : 0;
+      turn.to = i < joined.length - 1 ? joined[i + 1].start : audio.length / DEVICE_RATE;
+    });
+    return joined;
   }
 
   async work() {
@@ -178,25 +276,42 @@ export class Session {
     this.working = true;
     try {
       while (this.waiting.length && !this.closed) {
-        const { audio, ended } = this.waiting.shift();
+        const { audio, ended, at } = this.waiting.shift();
         const { source, target, speak } = this.config;
-        const heard = await this.engines.transcribe(audio, source);
-        if (!heard.text || this.closed) continue;
-        const id = this.nextCaption++;
-        const caption = { type: 'caption', id, text: heard.text, source, target, seconds: Number((audio.length / DEVICE_RATE).toFixed(1)), sttMs: heard.ms };
-        if (source !== target) {
-          const translated = await this.engines.translate(heard.text, source, target);
-          caption.translation = translated.text;
-          caption.mtMs = translated.ms;
-        }
-        // lagMs: how long after the talker stopped the device gets this message.
-        caption.lagMs = Math.round(performance.now() - ended);
-        this.send(caption);
-        // Speech is made on the side, so the next sentence's text does not wait for it.
-        if (speak && source !== target) {
-          this.speaking = this.speaking
-            .then(() => this.say(id, caption.translation, target, ended))
-            .catch((error) => this.log(`speech: ${error.message}`));
+        for (const turn of await this.whoSpoke(audio)) {
+          if (this.closed) break;
+          const { who } = turn;
+          const tag = {
+            conversation: this.conversation.id,
+            speaker: who.label,
+            ref: this.conversation.ref(who.label),
+            at: Number((at + turn.start).toFixed(1)),
+            seconds: Number((turn.end - turn.start).toFixed(1)),
+          };
+          this.send({ type: 'turn', ...tag, self: who.self, certain: who.certain, overlap: turn.overlap, match: Number(who.match.toFixed(2)) });
+          // The wearer's own speech is recognised only so it can be left out: it is not
+          // turned into text, translated or spoken back.
+          if (who.self) continue;
+          const from = Math.max(0, Math.round(Math.min(turn.from, turn.start - TURN_PADDING) * DEVICE_RATE));
+          const to = Math.min(audio.length, Math.round(Math.max(turn.to, turn.end + TURN_PADDING) * DEVICE_RATE));
+          const heard = await this.engines.transcribe(audio.slice(from, to), source);
+          if (!heard.text) continue;
+          const id = this.nextCaption++;
+          const caption = { type: 'caption', id, ...tag, text: heard.text, source, target, sttMs: heard.ms };
+          if (source !== target) {
+            const translated = await this.engines.translate(heard.text, source, target);
+            caption.translation = translated.text;
+            caption.mtMs = translated.ms;
+          }
+          // lagMs: how long after the talker stopped the device gets this message.
+          caption.lagMs = Math.round(performance.now() - ended);
+          this.send(caption);
+          // Speech is made on the side, so the next sentence's text does not wait for it.
+          if (speak && source !== target) {
+            this.speaking = this.speaking
+              .then(() => this.say(id, caption.translation, target, ended))
+              .catch((error) => this.log(`speech: ${error.message}`));
+          }
         }
       }
     } catch (error) {

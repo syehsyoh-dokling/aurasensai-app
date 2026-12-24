@@ -239,6 +239,7 @@ npm run demo-audio   # rebuild the demo scenes (Windows, Python with numpy, scip
 | Capacitor (Android wrapper) | MIT |
 | Device server: Audio Spectrogram Transformer (MIT CSAIL), ONNX conversion by Xenova | BSD 3-Clause |
 | Device server: `ws` | MIT |
+| Device server, speaker labels: pyannote segmentation 3.0 and WeSpeaker ResNet34 (trained on VoxCeleb), ONNX conversions by onnx-community | MIT; CC BY 4.0 (attribution required) |
 | Device server, optional voice: MMS-TTS (Meta), ONNX conversion by Xenova | **CC BY-NC 4.0 — non-commercial** |
 
 Everything except the optional MMS-TTS voice allows commercial use; a product would use a

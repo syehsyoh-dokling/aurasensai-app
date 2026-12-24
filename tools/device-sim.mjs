@@ -4,6 +4,7 @@
 //   node tools/device-sim.mjs --file public/demo/street.wav --source en --target es
 //
 // Options: --url ws://host:8787/v1/stream  --token SECRET  --enhance  --no-speak  --out DIR
+//          --account NAME  --enrol WEARER.wav (the wearer's voice sample, played first)
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocket } from 'ws';
@@ -30,9 +31,14 @@ function to16k({ samples, sampleRate }) {
 }
 
 const audio = to16k(readWav(file));
+// --enrol FILE: the wearer reads a sentence first, so the server can learn their voice.
+const enrolFile = option('enrol', '');
+const enrol = enrolFile ? to16k(readWav(enrolFile)) : new Float32Array(0);
+const lead = enrol.length ? enrol.length + 16000 * 2 : 0; // the sample, then two seconds of quiet
 const tail = new Float32Array(16000 * 2); // two seconds of quiet so the last sentence ends
-const stream = new Float32Array(audio.length + tail.length);
-stream.set(audio);
+const stream = new Float32Array(lead + audio.length + tail.length);
+stream.set(enrol);
+stream.set(audio, lead);
 
 const socket = new WebSocket(url);
 const speech = [];
@@ -63,6 +69,7 @@ socket.on('open', () => {
     JSON.stringify({
       type: 'hello',
       device: 'simulator',
+      account: option('account', 'demo'),
       token: option('token', ''),
       source: option('source', 'en'),
       target: option('target', 'id'),
@@ -81,6 +88,10 @@ socket.on('message', (data, isBinary) => {
   if (message.type === 'ready' && !started) {
     console.log('ready:', JSON.stringify(message));
     voice = message.voice;
+    if (enrol.length) {
+      socket.send(JSON.stringify({ type: 'enroll', seconds: Math.ceil(enrol.length / 16000) + 1 }));
+      console.log(`enrolling the wearer's voice first; the recording starts at ${(lead / 16000).toFixed(1)} s`);
+    }
     started = performance.now();
     let offset = 0;
     const timer = setInterval(() => {
@@ -102,6 +113,7 @@ socket.on('message', (data, isBinary) => {
   // A caption with a translation is followed by its spoken version when the server has a voice.
   if (message.type === 'caption' && message.translation && voice) expecting++;
   if (message.type === 'speech-end') expecting--;
+  if (message.voiceprint) message.voiceprint = `(${message.voiceprint.length} characters)`;
   console.log(stamp(), JSON.stringify(message));
   settle();
 });

@@ -150,6 +150,7 @@ devices connect over the internet. `GET /health` reports whether the models are 
 |---|---|---|
 | Find speech, remove background | RNNoise | BSD-3-Clause |
 | Recognise alarms, sirens, horns… | Audio Spectrogram Transformer (AudioSet) | BSD-3-Clause |
+| Who is speaking, and is it the wearer | pyannote segmentation 3.0, WeSpeaker ResNet34 | MIT, CC BY 4.0 |
 | Speech to text | Whisper base | MIT |
 | Translation | OPUS-MT | CC BY 4.0 |
 | Spoken translation, `local` | MMS-TTS — English, Spanish, French, German, Hindi, Vietnamese, Arabic | **CC BY-NC 4.0: evaluation only, not for sale** |
@@ -170,6 +171,24 @@ The simulator plays the file into the server at real-time speed, as a device mic
 would, prints every alert and caption with its time, and saves the returned speech to
 `tools/out/sim/`.
 
+### Conversation IDs and source labels
+
+Every connection is one conversation with an ID that does not repeat:
+`<account>-<date>-<six random characters>`, for example `budi-20261224-k3f9q2`. Inside it,
+every source of sound gets a label, and `<conversation>/<label>` names it everywhere.
+
+| Label | What it is | What the wearer gets |
+|---|---|---|
+| `H1`, `H2`, … | A person speaking, told apart by voice | Captions and spoken translation |
+| `self` | The wearer, once their voice is enrolled | Nothing: their own speech is not shown or played back |
+| `N1`, `N2`, … | A noise that comes and goes (horn, bark, phone) | Nothing, unless it is one of the alert sounds |
+| `B1`, `B2`, … | Background that stays, found by the sound level between words | Nothing |
+
+Enrolling takes one sentence: the device sends `enroll`, the wearer speaks for a few
+seconds, and the server returns a voice fingerprint (256 numbers, not audio) that the
+device stores and sends back in later conversations. Without it the wearer is simply
+labelled as one more person.
+
 ### Protocol
 
 WebSocket at `/v1/stream`.
@@ -178,17 +197,21 @@ Device → server
 
 | Message | Content |
 |---|---|
-| Text, first | `{"type":"hello","token":"…","device":"name","source":"en","target":"id","speak":true,"enhance":false,"alerts":["siren","smoke",…]}` |
+| Text, first | `{"type":"hello","token":"…","device":"name","account":"budi","source":"en","target":"id","speak":true,"enhance":false,"alerts":["siren","smoke",…]}`. Optional `"voiceprint":"…"` from an earlier `enrolled` message, so the wearer does not enrol again. |
 | Binary | Microphone audio: PCM, 16-bit little-endian, 16 kHz, mono, any chunk size |
 | Text | `{"type":"config", …}` to change languages or options; `{"type":"ping"}` |
+| Text | `{"type":"enroll","seconds":6}` — the wearer speaks alone for the next 3–15 seconds so their voice can be learned |
 
 Server → device
 
 | Message | Content |
 |---|---|
-| `{"type":"ready", …}` | Settings in force; `voice` says whether translations will be spoken |
-| `{"type":"alert","id":"siren","name":"Emergency siren","urgent":true,"score":0.71}` | A sound that matters was heard |
-| `{"type":"caption","id":1,"text":"…","translation":"…"}` | One sentence, recognised and translated |
+| `{"type":"ready","conversation":"budi-20261224-k3f9q2", …}` | Settings in force and the conversation's ID; `voice` says whether translations will be spoken, `ownVoiceKnown` whether the wearer's voice is enrolled |
+| `{"type":"enrolled","voiceprint":"…"}` | The wearer's voice was learned. The device keeps the fingerprint; the server holds it only for this conversation |
+| `{"type":"turn","speaker":"H1","ref":"budi-20261224-k3f9q2/H1","at":20.1,"seconds":3,"self":false,"certain":true,"overlap":false}` | Someone spoke. `self: true` is the wearer; those turns get no caption and no speech |
+| `{"type":"sound","label":"N1","kind":"noise","name":"Vehicle horn","play":false, …}` | A noise (`N`) or a steady background (`B`, with `levelDb`) was found. Listed so it can be logged; never for the wearer's ears |
+| `{"type":"alert","id":"siren","name":"Emergency siren","urgent":true,"score":0.71,"sound":"N2"}` | A sound that matters was heard |
+| `{"type":"caption","id":1,"speaker":"H1","ref":"…/H1","text":"…","translation":"…"}` | One turn of one person, recognised and translated |
 | `{"type":"speech","id":1,"samples":41600}` … `{"type":"speech-end","id":1}` | Wraps the spoken translation; a long caption is sent sentence by sentence, each further sentence announced by `speech-part` |
 | Binary, first byte `0x02` | Spoken translation: PCM16, 16 kHz, mono |
 | Binary, first byte `0x01` | Live voice with the background removed (only with `enhance`) |
@@ -232,11 +255,16 @@ listened to.
 | Scene | Before | After | Gain |
 |---|---|---|---|
 | Café | −1.4 dB | 1.7 dB | +3.1 dB |
-| Street | −4.1 dB | 4.2 dB | +8.3 dB |
-| Home | −3.1 dB | 6.8 dB | +9.9 dB |
+| Street | −4.1 dB | 4.2 dB | +8.4 dB |
+| Home | −3.1 dB | 8.6 dB | +11.7 dB |
 
 SI-SDR against the clean talker. It adds 21 ms of delay before the network's own delay,
 and uses about 6% of one processor core per device.
+
+The cleaner watches what share of the sound's energy it is removing. When that share is
+small there is little noise, and it passes the original sound through instead, because
+RNNoise distorts speech that is already clean. Clean demo speech came out at 9–11 dB
+without this guard and 21–28 dB with it.
 
 **Voice cleaning on real competition data** (`tools/kaggle/vaani_eval.py`, run on Kaggle)
 
@@ -244,22 +272,55 @@ The same server code was scored on the 695 synthetic validation clips of the
 Datathon@IndoML 2026 (Indic speech from the Vaani corpus, with clean references), one hour
 of audio. The audio stayed on Kaggle; only these numbers were taken out.
 
-| Clips | How many | Before | After | Gain | Share improved |
+| Clips | How many | Before | Gain, bare RNNoise | Gain, with the guard | Made worse by over 1 dB: bare → guard |
 |---|---|---|---|---|---|
-| All | 695 | −0.3 dB | 1.2 dB | +1.5 dB | 75% |
-| Noisy to start with (below 0 dB) | 448 | −5.2 dB | −2.9 dB | +2.3 dB | 88% |
-| 0 to 5 dB | 100 | 2.4 dB | 4.7 dB | +2.3 dB | 85% |
-| 5 to 10 dB | 49 | 6.9 dB | 8.2 dB | +1.3 dB | 76% |
-| 10 to 15 dB | 43 | 12.8 dB | 12.0 dB | −0.9 dB | 23% |
-| Nearly clean (15 dB and up) | 55 | 17.5 dB | 13.7 dB | −3.8 dB | 0% |
+| All | 695 | −0.3 dB | +1.5 dB | +1.9 dB | 12.7% → 1.7% |
+| Noisy to start with (below 0 dB) | 448 | −5.2 dB | +2.3 dB | +2.1 dB | 3.1% → 2.7% |
+| 0 to 5 dB | 100 | 2.4 dB | +2.3 dB | +2.0 dB | 0% → 0% |
+| 5 to 10 dB | 49 | 6.9 dB | +1.3 dB | +1.2 dB | 0% → 0% |
+| 10 to 15 dB | 43 | 12.8 dB | −0.9 dB | +1.3 dB | 53% → 0% |
+| Nearly clean (15 dB and up) | 55 | 17.5 dB | −3.8 dB | +0.6 dB | 93% → 0% |
 
-By kind of noise the gain is about +2 dB for animals, children, vehicles, phones and
-alarms, and music, and only +0.4 dB for appliances and machines.
+With the guard, 85% of clips improve (75% without). By kind of noise the gain is about
++2 dB for animals, children, vehicles, phones and alarms, and music, and only +0.3 dB for
+appliances and machines, where a quarter of the clips still get worse by over 1 dB.
 
-Two things follow. The gain on real recordings is much smaller than on the three demo
-scenes above (+3 to +10 dB), which were built by this project and are easier. And on
-recordings that are already clean the engine makes things slightly worse, so it should
-step aside when there is little noise; it does not do that yet.
+Three things follow. The gain on real recordings is much smaller than on the three demo
+scenes above (+3 to +12 dB), which were built by this project and are easier. The guard
+removes the damage to recordings that are already clean, at a cost of 0.1–0.3 dB on the
+noisy ones. And the guard's setting was picked from three candidates on this same set of
+clips, so on other recordings it may do a little worse than shown. The guard is in the
+server only; the web app and the Android app do not have it yet.
+
+**Who is speaking, and leaving the wearer's own voice out** (`python tools/make_dialogue.py`,
+then `npm run device-sim -- --file tools/out/dialogue/dialogue.wav --enrol tools/out/dialogue/enrol.wav`)
+
+A 33-second conversation built for this test: the wearer and two other people, seven turns,
+one of the wearer's replies starting 0.9 s before the other person finishes, a low hum
+throughout and a car horn at the end. The wearer first reads one sentence (7 s) to enrol.
+
+| What | Result |
+|---|---|
+| The other two people's turns (4) | All captioned; 3 labelled H1 and 1 labelled H2, all correct |
+| The wearer's turns (3) | All recognised as the wearer and left out, including the one that overlapped |
+| The overlapped sentence | Captioned in full and correctly |
+| Hum | Labelled B1 two seconds into the conversation |
+| Car horn | Labelled N1 and raised as an alert; not turned into a caption |
+| One-word turn "Great." | **Lost.** It was cut off from its sentence by a pause and dropped |
+| Same recording without enrolling | Three people found (H1, H2, H3), so the wearer's speech is captioned like anyone else's; the one-word "Almost." was given to the wrong person and marked as a guess |
+| Text reaches the device | 4.2–6.0 s after the talker stopped |
+
+In the street scene the traffic was labelled B1 and the horn and siren N1 and N2; text
+took 2.3–3.3 s, about half a second slower than before speaker labels were added. In the
+café scene the babble was labelled B1, but one of the background talkers was loud enough
+to be labelled as a person (H2), and text took over 8 s because the talker did not pause.
+
+What this test does not show: the voices are two Windows text-to-speech voices (the third
+is one of them re-pitched), mixed by adding signals, with no room. Real people, similar
+voices and long stretches of two people talking at once are harder, and none of that has
+been tried. Speech from two people at once is not separated: an overlapped stretch goes to
+whoever the turn model hears as dominant. Voices are told apart with pyannote
+segmentation 3.0 (MIT) and WeSpeaker ResNet34 (CC BY 4.0).
 
 **Capacity.** One device talking continuously keeps the language models busy most of the
 time, so this laptop-class machine serves a handful of devices, not hundreds. Sentences
@@ -273,8 +334,14 @@ settings, vibration and internet permissions. It has not been installed on a pho
 - **No route has run on real hardware.** The APK builds but has not been installed on a
   phone. The firmware has not been compiled. The server has only met a simulated device on
   the same computer, so network delay and dropouts are untested.
-- **Leaving clean sound alone.** On nearly clean recordings the voice cleaning lowers
-  quality (see "Measured"); it needs a check that turns it down when there is little noise.
+- **Speaker labels on real voices.** Telling people apart and leaving out the wearer's own
+  voice has only been tried on one synthetic conversation (see "Measured"). Two voices at
+  once are not separated, very short turns can be lost or given to the wrong person, and a
+  loud bystander is labelled as a person.
+- **Labels in the apps and on the device.** Conversation IDs and the H / N / B labels are in
+  the device server only. The web app, the Android app and the firmware do not use them
+  yet, and the firmware still plays everything its own microphone hears.
+- **The clean-sound guard in the apps.** Only the server's voice cleaning has it.
 - **The Docker image** has not been built, and `AURA_TTS=google` has not been run.
 - **Opus compression** for the upload, needed before route 3 is affordable.
 - **Per-device accounts.** One shared token protects the server; a product needs a key per

@@ -17,7 +17,16 @@ $lines = @(
     @('babble_2', $zira, -1, 'I told her the meeting moved to Friday, but nobody updated the calendar, so half the team showed up anyway.'),
     @('babble_3', $david, -2, 'Two flat whites and one slice of the lemon cake, please. Oh, and could we have some water for the table?'),
     @('babble_4', $zira, 2, 'My brother just started a new job in the city, and he takes the early train every single morning now.'),
-    @('tv_murmur', $david, 0, 'In other news tonight, the council has approved the new plan for the riverside park. Work is expected to begin early next year and finish before the summer.')
+    @('tv_murmur', $david, 0, 'In other news tonight, the council has approved the new plan for the riverside park. Work is expected to begin early next year and finish before the summer.'),
+    # Two-way conversation test (tools/make_dialogue.py). "u" is the wearer of the device.
+    @('enrol_u', $zira, 0, 'This is my own voice. I am reading this sentence so that the device can learn how I sound and leave my speech out.'),
+    @('dlg_a1', $david, 0, 'Hi, are you ready to go? The taxi is waiting outside.'),
+    @('dlg_u1', $zira, 0, 'Almost. I just need to find my keys.'),
+    @('dlg_a2', $david, 0, 'They are on the kitchen table, right next to your phone.'),
+    @('dlg_u2', $zira, 0, 'Oh, thank you, I can see them now.'),
+    @('dlg_b1', $david, 0, 'Please do not forget the tickets for the concert tonight.'),
+    @('dlg_u3', $zira, 0, 'I already have them in my bag.'),
+    @('dlg_a3', $david, 0, 'Great. Then we should leave before the traffic gets worse.')
 )
 
 $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
