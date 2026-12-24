@@ -142,6 +142,7 @@ devices connect over the internet. `GET /health` reports whether the models are 
 | `AURA_TOKEN` | Secret every device must send | none — set one |
 | `AURA_MAX_DEVICES` | Devices allowed at once | 4 |
 | `AURA_MT` | Translation: `auto` (OPUS-MT for its nine languages, M2M100 for the rest), `m2m100` (always) or `opus` (the nine only) | `auto` |
+| `AURA_SUMMARY` | After-conversation note: `rules`, `claude` or `off` (see "Personal words and the after-conversation note") | `rules` |
 | `AURA_TTS` | `local`, `google` or `off` | `local` |
 | `GOOGLE_TTS_KEY` | Google Cloud Text-to-Speech API key, for `AURA_TTS=google` | — |
 
@@ -202,6 +203,25 @@ seconds, and the server returns a voice fingerprint (256 numbers, not audio) tha
 device stores and sends back in later conversations. Without it the wearer is simply
 labelled as one more person.
 
+### Personal words and the after-conversation note
+
+**Personal words.** The device sends a list of up to 20 words or phrases in `hello`
+(`"watch":["Budi","excuse me","A12"]`). When one is said by someone else, the server sends
+a `mention` straight after the caption, so the device can buzz. Names are often heard one
+letter wrong, so words of five letters or more also match when one letter differs, and the
+message says so (`"exact":false`). The wearer's own speech never triggers it.
+
+**The note.** The server keeps the conversation's captions, the wearer's turns (as times
+only) and the alerts while the connection is open. `{"type":"summary"}` returns a short
+note; `{"type":"transcript"}` returns every line. Nothing is written to disk, and it is
+gone when the device disconnects.
+
+| `AURA_SUMMARY` | What writes the note | Where the text goes |
+|---|---|---|
+| `rules` (default) | No language model: who spoke, the alerts, and the lines that hold a number, a question or one of the wearer's words | Stays on the server |
+| `claude` | Claude (`claude-opus-5-6`), in the wearer's language: what it was about, what was asked of the wearer, and the dates, times, amounts and names mentioned | **The conversation's text is sent to Anthropic**, which keeps it for up to 30 days. Needs `ANTHROPIC_API_KEY`. If the call fails, the `rules` note is returned instead, marked `fellBack` |
+| `off` | — | — |
+
 ### Protocol
 
 WebSocket at `/v1/stream`.
@@ -224,6 +244,9 @@ Server → device
 | `{"type":"turn","speaker":"H1","ref":"budi-20261224-k3f9q2/H1","at":20.1,"seconds":3,"self":false,"certain":true,"overlap":false}` | Someone spoke. `self: true` is the wearer; those turns get no caption and no speech |
 | `{"type":"sound","label":"N1","kind":"noise","name":"Vehicle horn","play":false, …}` | A noise (`N`) or a steady background (`B`, with `levelDb`) was found. Listed so it can be logged; never for the wearer's ears |
 | `{"type":"alert","id":"siren","name":"Emergency siren","urgent":true,"score":0.71,"sound":"N2"}` | A sound that matters was heard |
+| `{"type":"mention","word":"Budi","heard":"budy","exact":false,"speaker":"H1","caption":4}` | One of the wearer's words was said |
+| `{"type":"summary","engine":"rules","text":"…"}` | The note, in answer to `{"type":"summary"}` |
+| `{"type":"transcript","lines":[…]}` | Every line kept so far, in answer to `{"type":"transcript"}` |
 | `{"type":"caption","id":1,"speaker":"H1","ref":"…/H1","text":"…","translation":"…"}` | One turn of one person, recognised and translated |
 | `{"type":"speech","id":1,"samples":41600}` … `{"type":"speech-end","id":1}` | Wraps the spoken translation; a long caption is sent sentence by sentence, each further sentence announced by `speech-part` |
 | Binary, first byte `0x02` | Spoken translation: PCM16, 16 kHz, mono |
@@ -334,6 +357,20 @@ voices and long stretches of two people talking at once are harder, and none of 
 been tried. Speech from two people at once is not separated: an overlapped stretch goes to
 whoever the turn model hears as dominant. Voices are told apart with pyannote
 segmentation 3.0 (MIT) and WeSpeaker ResNet34 (CC BY 4.0).
+
+**Personal words and the note**
+
+| Checked | Result |
+|---|---|
+| Word matching, nine cases (exact, a phrase, a name one letter off, a word inside another word, a short word one letter off, Japanese, a queue number) | All nine as intended |
+| Test conversation with the words "keys, tickets, taxi, concert tonight" | "taxi", "tickets" and "concert tonight" reported with the right speaker. "keys" was said only by the wearer, so it was correctly not reported |
+| Note, `rules` | Returned in 1 ms: people and turns, the horn alert, and three lines. It is a pick of lines, not a summary: it cannot tell what matters |
+| Note, `claude`, without credentials | Fell back to the `rules` note and said why |
+| Note, `claude`, with credentials | **Not run**: there is no API key on this machine, so the quality of the written note is unknown |
+| Live page | Words highlighted as they arrive, note shown on request |
+
+A mention arrives with its caption, so it is as late as the caption is (seconds after the
+word was said). That is too slow for "look out!"; urgent sounds are what the alerts are for.
 
 **Translation beyond the nine languages** (M2M100)
 

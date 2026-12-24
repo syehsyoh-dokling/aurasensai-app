@@ -8,6 +8,7 @@
 //   AURA_TOKEN        shared secret devices must send; leave unset only on your own machine
 //   AURA_MAX_DEVICES  how many devices may be connected at once (default 4)
 //   AURA_MT           auto | m2m100 | opus   (default auto: OPUS-MT for its nine languages, M2M100 for the rest)
+//   AURA_SUMMARY      rules | claude | off   (default rules; claude sends the conversation's text to Anthropic)
 //   AURA_TTS          local | google | off   (default local)
 //   GOOGLE_TTS_KEY    API key for Google Cloud Text-to-Speech, needed for AURA_TTS=google
 import fs from 'node:fs';
@@ -91,6 +92,10 @@ sockets.on('connection', (socket, request) => {
     }
     if (message.type === 'ping') return send({ type: 'pong' });
     if (message.type === 'enroll' && session) return session.enroll(message);
+    if (message.type === 'transcript' && session) return session.transcript();
+    if (message.type === 'summary' && session) {
+      return session.summary().catch((error) => send({ type: 'error', message: 'Could not summarise: ' + error.message }));
+    }
     if (message.type !== 'hello' && message.type !== 'config') return;
     if (!session) {
       if (message.type !== 'hello') return refuse('Say hello first.');

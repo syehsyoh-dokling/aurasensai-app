@@ -5,6 +5,10 @@ import { scoreAlerts } from '../src/alert-scoring.js';
 import { Denoiser, DEVICE_RATE, FRAME_16K, floatToPcm16, pcm16ToFloat, resample } from './audio.mjs';
 import { offeredLanguages } from './engines.mjs';
 import { Conversation, decodeVoice, encodeVoice } from './conversation.mjs';
+import { summarise } from './summary.mjs';
+import { cleanWatchList, findWatched } from './watch.mjs';
+
+const MAX_LOG = 600; // lines kept per conversation
 
 // Downstream binary frames start with one byte saying what they carry.
 export const TAG_CLEAN = 0x01; // live audio with the background removed
@@ -33,7 +37,7 @@ export class Session {
     this.leftover = Buffer.alloc(0);
     this.clean = new Float32Array(FRAME_16K);
     this.cleanBatch = [];
-    this.config = { source: 'en', target: 'id', captions: true, speak: true, enhance: false, alerts: DEFAULT_ENABLED };
+    this.config = { source: 'en', target: 'id', captions: true, speak: true, enhance: false, alerts: DEFAULT_ENABLED, watch: [] };
 
     this.preRoll = [];
     this.loudest = 0;
@@ -55,6 +59,7 @@ export class Session {
     this.gapEnergy = 0;
     this.gapFrames = 0;
     this.enrolment = null;
+    this.log_ = []; // captions, the wearer's turns and alerts, in order
   }
 
   async configure(message) {
@@ -69,10 +74,30 @@ export class Session {
     if (message.target in offered) next.target = message.target;
     for (const key of ['captions', 'speak', 'enhance']) if (typeof message[key] === 'boolean') next[key] = message[key];
     if (Array.isArray(message.alerts)) next.alerts = message.alerts.filter((id) => this.alertState.has(id));
+    if (Array.isArray(message.watch)) next.watch = cleanWatchList(message.watch);
     this.config = next;
     const voice = next.speak && this.engines.canSpeak(next.target);
     if (next.captions) await this.engines.prepare(next.source, next.target, voice);
     this.send({ type: 'ready', session: this.id, conversation: this.conversation.id, sampleRate: DEVICE_RATE, ...next, voice, ownVoiceKnown: Boolean(this.conversation.self) });
+  }
+
+  /** Keeps what happened, for the summary and the transcript. Oldest lines go first when it is full. */
+  note(line) {
+    this.log_.push(line);
+    if (this.log_.length > MAX_LOG) this.log_.shift();
+  }
+
+  /** The device asked for the after-conversation note. */
+  async summary() {
+    const started = performance.now();
+    const result = await summarise(this.log_, this.config.target);
+    if (!result) return this.send({ type: 'error', message: 'Summaries are switched off on this server.' });
+    this.send({ type: 'summary', conversation: this.conversation.id, ...result, ms: Math.round(performance.now() - started) });
+  }
+
+  /** The device asked for everything that was captioned, to save it. */
+  transcript() {
+    this.send({ type: 'transcript', conversation: this.conversation.id, lines: this.log_ });
   }
 
   /** The wearer is about to speak alone for a few seconds, so their voice can be learned. */
@@ -202,6 +227,7 @@ export class Session {
         const { label, fresh } = this.conversation.confirm(alert.name, now);
         if (fresh) this.send({ type: 'sound', ...tag, label, kind: 'noise', ref: this.conversation.ref(label), play: false });
         this.send({ type: 'alert', ...tag, id: alert.id, urgent: alert.urgent, sound: label });
+        this.note({ kind: 'alert', at: tag.at, name: alert.name });
       }
     }
   }
@@ -292,7 +318,10 @@ export class Session {
           this.send({ type: 'turn', ...tag, self: who.self, certain: who.certain, overlap: turn.overlap, match: Number(who.match.toFixed(2)) });
           // The wearer's own speech is recognised only so it can be left out: it is not
           // turned into text, translated or spoken back.
-          if (who.self) continue;
+          if (who.self) {
+            this.note({ kind: 'self', at: tag.at, seconds: tag.seconds });
+            continue;
+          }
           const from = Math.max(0, Math.round(Math.min(turn.from, turn.start - TURN_PADDING) * DEVICE_RATE));
           const to = Math.min(audio.length, Math.round(Math.max(turn.to, turn.end + TURN_PADDING) * DEVICE_RATE));
           const heard = await this.engines.transcribe(audio.slice(from, to), source);
@@ -307,6 +336,13 @@ export class Session {
           // lagMs: how long after the talker stopped the device gets this message.
           caption.lagMs = Math.round(performance.now() - ended);
           this.send(caption);
+          // The wearer's own words (their name, "excuse me"): tell the device at once so it can buzz.
+          const mentions = findWatched(heard.text, this.config.watch);
+          for (const m of caption.translation ? findWatched(caption.translation, this.config.watch) : []) {
+            if (!mentions.some((seen) => seen.word === m.word)) mentions.push(m);
+          }
+          for (const m of mentions) this.send({ type: 'mention', ...tag, caption: id, word: m.word, heard: m.heard, exact: m.exact });
+          this.note({ kind: 'caption', at: tag.at, speaker: who.label, text: heard.text, translation: caption.translation, mentions: mentions.map((m) => m.word) });
           // Speech is made on the side, so the next sentence's text does not wait for it.
           if (speak && source !== target) {
             this.speaking = this.speaking

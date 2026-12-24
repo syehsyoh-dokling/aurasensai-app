@@ -5,6 +5,7 @@
 //
 // Options: --url ws://host:8787/v1/stream  --token SECRET  --enhance  --no-speak  --out DIR
 //          --account NAME  --enrol WEARER.wav (the wearer's voice sample, played first)
+//          --watch "Budi,excuse me" (words to be told about)  --summary (ask for the note at the end)
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocket } from 'ws';
@@ -48,6 +49,7 @@ let sentAll = 0;
 let expecting = 0;
 let voice = false;
 let quietTimer = null;
+let askedSummary = false;
 const stamp = () => ((performance.now() - started) / 1000).toFixed(1).padStart(5) + ' s';
 
 function finish() {
@@ -56,6 +58,13 @@ function finish() {
   if (speech.length) writeWav(path.join(outDir, name + '_speech.wav'), pcm16ToFloat(Buffer.concat(speech)), 16000);
   if (clean.length) writeWav(path.join(outDir, name + '_clean.wav'), pcm16ToFloat(Buffer.concat(clean)), 16000);
   console.log(`done. speech audio: ${speech.length ? 'saved' : 'none'}, cleaned audio: ${clean.length ? 'saved' : 'none'} (${outDir})`);
+  // --summary: ask for the after-conversation note before hanging up.
+  if (flag('summary') && !askedSummary) {
+    askedSummary = true;
+    socket.send(JSON.stringify({ type: 'summary' }));
+    setTimeout(() => socket.close(), 60000);
+    return;
+  }
   socket.close();
 }
 
@@ -70,6 +79,7 @@ socket.on('open', () => {
       type: 'hello',
       device: 'simulator',
       account: option('account', 'demo'),
+      watch: option('watch', '').split(',').map((w) => w.trim()).filter(Boolean),
       token: option('token', ''),
       source: option('source', 'en'),
       target: option('target', 'id'),
@@ -114,6 +124,11 @@ socket.on('message', (data, isBinary) => {
   if (message.type === 'caption' && message.translation && voice) expecting++;
   if (message.type === 'speech-end') expecting--;
   if (message.voiceprint) message.voiceprint = `(${message.voiceprint.length} characters)`;
+  if (message.type === 'summary') {
+    console.log(stamp(), `summary by ${message.engine}${message.fellBack ? ' (fell back: ' + message.fellBack + ')' : ''}, ${message.ms} ms:\n${message.text}`);
+    socket.close();
+    return;
+  }
   console.log(stamp(), JSON.stringify(message));
   settle();
 });

@@ -28,6 +28,9 @@
   .row .who { font-weight: 700; }
   .row .sub { color: var(--dim); font-size: 13px; }
   .row.hidden-kind { opacity: .6; }
+  .row.mention { background: #f59e0b22; }
+  .mention .who { color: #b45309; }
+  #summary { white-space: pre-wrap; font: inherit; margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
 </style>
 </head>
 <body>
@@ -39,11 +42,14 @@
   <label>They speak <select id="source"></select></label>
   <label>Translate to <select id="target"></select></label>
   <label>Token (if the server has one) <input type="password" id="token" size="12" autocomplete="off"></label>
+  <label>Tell me when these are said (comma-separated) <input type="text" id="watch" size="26" placeholder="your name, excuse me"></label>
   <label class="check"><input type="checkbox" id="speak"> Play spoken translation (use headphones)</label>
   <button type="submit" class="main" id="start">Start listening</button>
   <button type="button" id="enrol" disabled>Enrol my voice</button>
   <button type="button" id="forget">Forget my voice</button>
+  <button type="button" id="summarise" disabled>Summarise so far</button>
 </form>
+<pre id="summary" hidden></pre>
 
 <div id="status">Not connected.</div>
 <div id="meter"><div></div></div>
@@ -152,6 +158,7 @@ function onMessage(event) {
   if (m.type === 'ready') {
     status('Listening. Conversation ' + m.conversation + (m.ownVoiceKnown ? ' · your voice is known' : ' · your voice is not enrolled'));
     $('enrol').disabled = false;
+    $('summarise').disabled = false;
   } else if (m.type === 'enrolled') {
     localStorage.setItem('aura-voiceprint', m.voiceprint);
     status('Your voice is enrolled (' + m.seconds + ' s of speech). Your own speech is now left out.');
@@ -162,6 +169,14 @@ function onMessage(event) {
     if (m.self) row(m.at, 'self', 'self', 'You spoke for ' + m.seconds + ' s', 'Left out: no caption, no translation.', true);
   } else if (m.type === 'caption') {
     row(m.at, m.speaker, 'H', m.text, (m.translation ? m.translation + ' · ' : '') + 'arrived ' + (m.lagMs / 1000).toFixed(1) + ' s after they stopped');
+  } else if (m.type === 'mention') {
+    row(m.at, 'WORD', 'mention', '"' + m.word + '" was said by ' + m.speaker, m.exact ? 'The device would buzz.' : 'Heard as "' + m.heard + '", close enough to count.');
+    $('log').firstElementChild.classList.add('mention');
+    navigator.vibrate?.(200);
+  } else if (m.type === 'summary') {
+    $('summary').hidden = false;
+    $('summary').textContent = 'Summary (' + (m.engine === 'claude' ? 'written by Claude' : 'picked out on the server, no language model') + ')\n\n' + m.text;
+    $('summarise').disabled = false;
   } else if (m.type === 'sound') {
     const kind = m.kind === 'background' ? 'B' : 'N';
     const what = kind === 'B' ? 'Background, ' + m.levelDb + ' dB' + (m.guess ? ', maybe ' + m.guess : '') : m.name;
@@ -181,6 +196,7 @@ function stop() {
   socket = context = stream = null;
   $('start').textContent = 'Start listening';
   $('enrol').disabled = true;
+  $('summarise').disabled = true;
   $('meter').firstElementChild.style.width = '0';
 }
 
@@ -209,6 +225,7 @@ async function start() {
     socket.send(JSON.stringify({
       type: 'hello', device: 'live-page', account: $('account').value, token: $('token').value,
       source: $('source').value, target: $('target').value, speak: $('speak').checked,
+      watch: $('watch').value.split(',').map((w) => w.trim()).filter(Boolean),
       voiceprint: localStorage.getItem('aura-voiceprint') ?? undefined,
     }));
   };
@@ -237,6 +254,12 @@ $('enrol').addEventListener('click', () => {
     if (left > 0) status('Speak now, alone, in your normal voice: ' + left + ' s. Pause any video.');
     else { clearInterval(timer); status('Learning your voice…'); }
   }, 1000);
+});
+
+$('summarise').addEventListener('click', () => {
+  if (socket?.readyState !== WebSocket.OPEN) return;
+  $('summarise').disabled = true;
+  socket.send(JSON.stringify({ type: 'summary' }));
 });
 
 $('forget').addEventListener('click', () => {

@@ -15,6 +15,7 @@
     "demo-audio": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/tts.ps1 && python tools/make_demo_audio.py"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@capacitor/android": "^6.2.4",
     "@capacitor/core": "^6.2.4",
     "@huggingface/transformers": "^4.3.2",
