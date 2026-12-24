@@ -13,17 +13,24 @@ your language, and read the translation to you.
 sound in ─► detect ─► remove background ─► focus on the voice ─► text ─► translate ─► speech
 ```
 
-Everything runs in the browser, on the device. No audio is uploaded or stored, there is
-no account, and nothing needs to be installed.
+The web app runs entirely in the browser, on the device. No audio is uploaded or stored,
+there is no account, and nothing needs to be installed.
 
 Theme: **Accessibility**. Built for people who are hard of hearing, who struggle to
 follow speech in noise, or who find loud places overwhelming.
+
+| | |
+|---|---|
+| **Live demo** | https://syehsyoh-dokling.github.io/aurasensai-app/ (Chrome or Edge on a laptop; no microphone needed) |
+| **Judges' walkthrough** | [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md): what to click, what you should see, and what has not been tested |
+| **Android test build** | [APK, 31 MB](https://github.com/syehsyoh-dokling/aurasensai-app/releases/download/v0.3.0-test/aurasensai-debug.apk) |
+| **Devices without a phone** | [docs/DEVICES.md](docs/DEVICES.md): the device server, its protocol and its measurements |
 
 ## Try it in two minutes
 
 No microphone is needed for the first three steps.
 
-1. Open the app, leave **Demo: café** selected and press **Start listening**.
+1. Open the [live demo](https://syehsyoh-dokling.github.io/aurasensai-app/), leave **Demo: café** selected and press **Start listening**.
 2. Switch between **Original** and **AURASENSAI** at the top of the "What you hear"
    card. The graph shows the voice (teal) staying while the surroundings (grey) drop.
 3. Choose **Demo: street**. A car horn sounds about 4 seconds in and a siren passes from
@@ -198,6 +205,21 @@ server (`server/`) and one reference firmware (`firmware/`), and can be tried wi
 hardware using the device simulator. Install steps, the device protocol, measured results
 and what is still untested are in [docs/DEVICES.md](docs/DEVICES.md).
 
+The device server does more than the web app, because it has a whole computer to work
+with. So far these exist on the server only:
+
+| | |
+|---|---|
+| **Who is speaking** | Each person is told apart by voice and labelled `H1`, `H2`, … on their captions. |
+| **The wearer's own voice left out** | After an eight-second enrolment, the wearer's speech is recognised and not captioned or played back, so a two-way conversation shows only the other person. |
+| **Noise and background labelled and dropped** | Passing noises (`N1`, `N2`, …) and steady background (`B1`, …) are logged under a conversation ID that does not repeat, and never sent to the wearer's ears. Alert sounds still raise an alert. |
+| **Personal words** | The wearer lists up to 20 words, such as their name or a queue number, and is told when someone else says one. |
+| **After-conversation note** | Who spoke, the alerts, and the lines with numbers, questions or the wearer's words. Optionally written by Claude instead; that path has not been run. |
+| **34 languages** | Against nine in the web app; the extra ones are slower and less exact. |
+| **Live test page** | `http://localhost:8787/live` sends this computer's microphone to the server as a device would. |
+
+[docs/WALKTHROUGH.md](docs/WALKTHROUGH.md), Part 3, shows all of these in ten minutes.
+
 ## Run it
 
 Requires Node.js 20 or newer.
@@ -219,7 +241,7 @@ Optional tools:
 
 ```
 npm run server       # device server for routes 2 and 3 (see docs/DEVICES.md)
-npm run device-sim   # a simulated device that plays a demo scene into the server
+node tools/device-sim.mjs --file public/demo/street.wav   # a simulated device that plays a demo scene into the server
 npm run android      # build the web app and copy it into the Android project
 npm run evaluate     # the table above
 npm run demo-audio   # rebuild the demo scenes (Windows, Python with numpy, scipy, soundfile)

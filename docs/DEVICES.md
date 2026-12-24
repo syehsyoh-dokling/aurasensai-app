@@ -167,8 +167,10 @@ run, because it needs an API key.
 
 ```
 npm run server
-npm run device-sim -- --file public/demo/street.wav --source en --target es --token choose-a-secret
+node tools/device-sim.mjs --file public/demo/street.wav --source en --target es --token choose-a-secret
 ```
+
+(`npm run device-sim -- …` loses its options in Windows PowerShell, so call `node` directly.)
 
 The simulator plays the file into the server at real-time speed, as a device microphone
 would, prints every alert and caption with its time, and saves the returned speech to
@@ -329,7 +331,7 @@ clips, so on other recordings it may do a little worse than shown. The guard is 
 server only; the web app and the Android app do not have it yet.
 
 **Who is speaking, and leaving the wearer's own voice out** (`python tools/make_dialogue.py`,
-then `npm run device-sim -- --file tools/out/dialogue/dialogue.wav --enrol tools/out/dialogue/enrol.wav`)
+then `node tools/device-sim.mjs --file tools/out/dialogue/dialogue.wav --enrol tools/out/dialogue/enrol.wav`)
 
 A 33-second conversation built for this test: the wearer and two other people, seven turns,
 one of the wearer's replies starting 0.9 s before the other person finishes, a low hum
