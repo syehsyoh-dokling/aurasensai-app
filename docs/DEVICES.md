@@ -171,6 +171,17 @@ The simulator plays the file into the server at real-time speed, as a device mic
 would, prints every alert and caption with its time, and saves the returned speech to
 `tools/out/sim/`.
 
+**Try it with this computer's microphone**
+
+With the server running, open `http://localhost:8787/live` in Chrome or Edge. The page
+sends the microphone to the server exactly as a device would and lists every person,
+noise, background, caption and alert as it arrives. Play a video on a phone next to the
+laptop, or talk. "Enrol my voice" learns the wearer's voice from eight seconds of speech
+and keeps the fingerprint in that browser. Browsers allow the microphone only on
+`localhost` or over HTTPS, so from another computer the server must sit behind HTTPS.
+The page was checked by feeding it the street demo scene in place of a microphone; a real
+microphone picking up a loudspeaker in a room has not been measured.
+
 ### Conversation IDs and source labels
 
 Every connection is one conversation with an ID that does not repeat:

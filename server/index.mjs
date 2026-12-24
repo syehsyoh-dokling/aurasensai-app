@@ -9,6 +9,7 @@
 //   AURA_MAX_DEVICES  how many devices may be connected at once (default 4)
 //   AURA_TTS          local | google | off   (default local)
 //   GOOGLE_TTS_KEY    API key for Google Cloud Text-to-Speech, needed for AURA_TTS=google
+import fs from 'node:fs';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
@@ -41,8 +42,14 @@ const server = http.createServer((request, response) => {
     response.end(JSON.stringify({ ready, devices: sessions.size, maxDevices: MAX_DEVICES, tts: engines.ttsMode }));
     return;
   }
+  // A test page that uses this computer's microphone as the device.
+  if (request.url === '/live') {
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    response.end(fs.readFileSync(new URL('./live.html', import.meta.url)));
+    return;
+  }
   response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-  response.end('AURASENSAI device server. Devices connect by WebSocket at /v1/stream.\n');
+  response.end('AURASENSAI device server. Devices connect by WebSocket at /v1/stream. Microphone test page: /live\n');
 });
 
 const sockets = new WebSocketServer({ server, path: '/v1/stream', maxPayload: 256 * 1024 });

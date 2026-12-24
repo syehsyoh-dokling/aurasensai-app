@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AURASENSAI live microphone test</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --dim: #888; --h: #1a7f5a; --n: #b45309; --b: #6b7280; --self: #7c3aed; --alert: #c62828; }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 860px; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.note { color: var(--dim); margin: 0 0 14px; }
+  form { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+  label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--dim); }
+  label.check { flex-direction: row; align-items: center; gap: 6px; font-size: 14px; color: inherit; }
+  input[type=text], input[type=password], select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; min-width: 90px; }
+  button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+  button.main { background: #1a7f5a; border-color: #1a7f5a; color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { margin: 12px 0 6px; font-weight: 600; }
+  #meter { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  #meter div { height: 100%; width: 0; background: #1a7f5a; }
+  #sources { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; min-height: 28px; }
+  .chip { padding: 2px 10px; border-radius: 999px; border: 1px solid; font-size: 13px; }
+  .H { color: var(--h); } .N { color: var(--n); } .B { color: var(--b); } .self { color: var(--self); } .alert { color: var(--alert); }
+  #log { border-top: 1px solid var(--line); }
+  .row { display: grid; grid-template-columns: 58px 54px 1fr; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .row .t { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .row .who { font-weight: 700; }
+  .row .sub { color: var(--dim); font-size: 13px; }
+  .row.hidden-kind { opacity: .6; }
+</style>
+</head>
+<body>
+<h1>AURASENSAI live microphone test</h1>
+<p class="note">This page stands in for a hearing device: it sends this computer's microphone to the device server and shows what comes back. Play a video on a phone or a speaker near the microphone, or just talk.</p>
+
+<form id="form">
+  <label>Account <input type="text" id="account" value="demo" size="10"></label>
+  <label>They speak <select id="source"></select></label>
+  <label>Translate to <select id="target"></select></label>
+  <label>Token (if the server has one) <input type="password" id="token" size="12" autocomplete="off"></label>
+  <label class="check"><input type="checkbox" id="speak"> Play spoken translation (use headphones)</label>
+  <button type="submit" class="main" id="start">Start listening</button>
+  <button type="button" id="enrol" disabled>Enrol my voice</button>
+  <button type="button" id="forget">Forget my voice</button>
+</form>
+
+<div id="status">Not connected.</div>
+<div id="meter"><div></div></div>
+<div id="sources"></div>
+<div id="log"></div>
+
+<script>
+const LANGUAGES = { en: 'English', id: 'Indonesian', es: 'Spanish', fr: 'French', de: 'German', zh: 'Chinese', ar: 'Arabic', hi: 'Hindi', vi: 'Vietnamese' };
+const $ = (id) => document.getElementById(id);
+for (const id of ['source', 'target']) {
+  for (const [code, name] of Object.entries(LANGUAGES)) $(id).add(new Option(name, code));
+}
+$('source').value = 'en';
+$('target').value = 'id';
+
+// Runs in the audio thread: gathers 40 ms blocks of 16-bit samples and reports the level.
+const WORKLET = `
+class Sender extends AudioWorkletProcessor {
+  constructor() { super(); this.block = new Int16Array(640); this.filled = 0; this.peak = 0; }
+  process(inputs) {
+    const input = inputs[0][0];
+    if (!input) return true;
+    for (let i = 0; i < input.length; i++) {
+      const s = Math.max(-1, Math.min(1, input[i]));
+      this.peak = Math.max(this.peak, Math.abs(s));
+      this.block[this.filled++] = s * 32767;
+      if (this.filled === 640) {
+        this.port.postMessage({ pcm: this.block.buffer.slice(0), peak: this.peak });
+        this.filled = 0;
+        this.peak = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('sender', Sender);`;
+
+let socket = null;
+let context = null;
+let stream = null;
+let playAt = 0;
+const chips = new Map();
+
+function status(text) { $('status').textContent = text; }
+
+function chip(label, kind, title) {
+  if (chips.has(label)) return;
+  const el = document.createElement('span');
+  el.className = 'chip ' + kind;
+  el.textContent = title ? label + ' · ' + title : label;
+  chips.set(label, el);
+  $('sources').append(el);
+}
+
+function row(at, who, kind, text, sub, dim) {
+  const el = document.createElement('div');
+  el.className = 'row' + (dim ? ' hidden-kind' : '');
+  const t = document.createElement('div');
+  t.className = 't';
+  t.textContent = at == null ? '' : Number(at).toFixed(1) + ' s';
+  const w = document.createElement('div');
+  w.className = 'who ' + kind;
+  w.textContent = who;
+  const body = document.createElement('div');
+  body.textContent = text;
+  if (sub) {
+    const s = document.createElement('div');
+    s.className = 'sub';
+    s.textContent = sub;
+    body.append(s);
+  }
+  el.append(t, w, body);
+  $('log').prepend(el);
+}
+
+function playSpeech(bytes) {
+  if (!$('speak').checked || !context) return;
+  const pcm = new Int16Array(bytes.slice(1));
+  const buffer = context.createBuffer(1, pcm.length, 16000);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) data[i] = pcm[i] / 32768;
+  const node = context.createBufferSource();
+  node.buffer = buffer;
+  node.connect(context.destination);
+  playAt = Math.max(playAt, context.currentTime + 0.05);
+  node.start(playAt);
+  playAt += buffer.duration;
+}
+
+function onMessage(event) {
+  if (typeof event.data !== 'string') {
+    if (new Uint8Array(event.data, 0, 1)[0] === 2) playSpeech(event.data);
+    return;
+  }
+  const m = JSON.parse(event.data);
+  if (m.type === 'ready') {
+    status('Listening. Conversation ' + m.conversation + (m.ownVoiceKnown ? ' · your voice is known' : ' · your voice is not enrolled'));
+    $('enrol').disabled = false;
+  } else if (m.type === 'enrolled') {
+    localStorage.setItem('aura-voiceprint', m.voiceprint);
+    status('Your voice is enrolled (' + m.seconds + ' s of speech). Your own speech is now left out.');
+    row(null, 'self', 'self', 'Voice enrolled', 'Stored in this browser only.');
+    $('enrol').disabled = false;
+  } else if (m.type === 'turn') {
+    chip(m.speaker, m.self ? 'self' : 'H', m.self ? 'you' : 'person');
+    if (m.self) row(m.at, 'self', 'self', 'You spoke for ' + m.seconds + ' s', 'Left out: no caption, no translation.', true);
+  } else if (m.type === 'caption') {
+    row(m.at, m.speaker, 'H', m.text, (m.translation ? m.translation + ' · ' : '') + 'arrived ' + (m.lagMs / 1000).toFixed(1) + ' s after they stopped');
+  } else if (m.type === 'sound') {
+    const kind = m.kind === 'background' ? 'B' : 'N';
+    const what = kind === 'B' ? 'Background, ' + m.levelDb + ' dB' + (m.guess ? ', maybe ' + m.guess : '') : m.name;
+    chip(m.label, kind, what);
+    row(m.at, m.label, kind, what, 'Not passed to the wearer.', true);
+  } else if (m.type === 'alert') {
+    row(m.at, 'ALERT', 'alert', m.name + (m.sound ? ' (' + m.sound + ')' : ''), 'Score ' + m.score);
+  } else if (m.type === 'error') {
+    status('Server: ' + m.message);
+  }
+}
+
+function stop() {
+  socket?.close();
+  stream?.getTracks().forEach((t) => t.stop());
+  context?.close();
+  socket = context = stream = null;
+  $('start').textContent = 'Start listening';
+  $('enrol').disabled = true;
+  $('meter').firstElementChild.style.width = '0';
+}
+
+async function start() {
+  chips.clear();
+  $('sources').replaceChildren();
+  $('log').replaceChildren();
+  status('Asking for the microphone…');
+  // The browser's own clean-up is off, so the server hears what a device microphone would.
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+  context = new AudioContext({ sampleRate: 16000 });
+  await context.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })));
+  const sender = new AudioWorkletNode(context, 'sender', { numberOfOutputs: 0 });
+  context.createMediaStreamSource(stream).connect(sender);
+  playAt = 0;
+
+  socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/v1/stream');
+  socket.binaryType = 'arraybuffer';
+  socket.onmessage = onMessage;
+  socket.onclose = (event) => {
+    if (socket) status('Disconnected' + (event.reason ? ': ' + event.reason : '.'));
+    stop();
+  };
+  socket.onopen = () => {
+    status('Connected. Preparing the languages (the first time can take a minute)…');
+    socket.send(JSON.stringify({
+      type: 'hello', device: 'live-page', account: $('account').value, token: $('token').value,
+      source: $('source').value, target: $('target').value, speak: $('speak').checked,
+      voiceprint: localStorage.getItem('aura-voiceprint') ?? undefined,
+    }));
+  };
+  sender.port.onmessage = ({ data }) => {
+    $('meter').firstElementChild.style.width = Math.min(100, data.peak * 140) + '%';
+    if (socket?.readyState === WebSocket.OPEN) socket.send(data.pcm);
+  };
+  $('start').textContent = 'Stop';
+}
+
+$('form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (socket || stream) return stop(), status('Stopped.');
+  start().catch((error) => { stop(); status('Could not start: ' + error.message); });
+});
+
+$('enrol').addEventListener('click', () => {
+  if (socket?.readyState !== WebSocket.OPEN) return;
+  const seconds = 8;
+  socket.send(JSON.stringify({ type: 'enroll', seconds }));
+  $('enrol').disabled = true;
+  let left = seconds;
+  status('Speak now, alone, in your normal voice: ' + left + ' s. Pause any video.');
+  const timer = setInterval(() => {
+    left--;
+    if (left > 0) status('Speak now, alone, in your normal voice: ' + left + ' s. Pause any video.');
+    else { clearInterval(timer); status('Learning your voice…'); }
+  }, 1000);
+});
+
+$('forget').addEventListener('click', () => {
+  localStorage.removeItem('aura-voiceprint');
+  status('Voice fingerprint removed from this browser. It applies from the next start.');
+});
+</script>
+</body>
+</html>
