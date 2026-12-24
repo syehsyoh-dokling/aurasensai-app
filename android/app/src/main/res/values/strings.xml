@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AURASENSAI</string>
+    <string name="title_activity_main">AURASENSAI</string>
+    <string name="package_name">app.aurasensai.listen</string>
+    <string name="custom_url_scheme">app.aurasensai.listen</string>
+</resources>

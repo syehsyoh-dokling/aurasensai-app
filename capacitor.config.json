@@ -1,0 +1,8 @@
+{
+  "appId": "app.aurasensai.listen",
+  "appName": "AURASENSAI",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false
+  }
+}

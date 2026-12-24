@@ -1,0 +1,14 @@
+# AURASENSAI device server (routes 2 and 3).
+#   docker build -f Dockerfile.server -t aurasensai-server .
+#   docker run -p 8787:8787 -e AURA_TOKEN=choose-a-secret aurasensai-server
+FROM node:22-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+COPY src/sounds.js src/alert-scoring.js ./src/
+COPY server ./server
+ENV PORT=8787
+EXPOSE 8787
+# Models are downloaded on first start and kept in this folder; mount a volume to keep them.
+VOLUME /app/node_modules/@huggingface/transformers/.cache
+CMD ["node", "server/index.mjs"]
