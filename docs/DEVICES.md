@@ -32,7 +32,9 @@ phone; nothing the microphone hears leaves it.
 
 **Install**
 
-1. Download `aurasensai-debug.apk` from the repository's Releases page, or build it (below).
+1. On the phone, open
+   [this download link](https://github.com/syehsyoh-dokling/aurasensai-app/releases/download/v0.3.0-test/aurasensai-debug.apk),
+   or build the APK yourself (below).
 2. Open the file on the phone and allow installing from that source.
 3. Pair the earphones with the phone as usual, open AURASENSAI, press the power button and
    allow the microphone.

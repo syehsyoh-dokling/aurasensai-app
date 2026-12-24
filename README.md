@@ -189,6 +189,10 @@ graphics chip the same sentence took 13 seconds to recognise.
 | 2. Wi-Fi device, no phone | A small body-worn unit (ESP32-S3) with earpieces | On the AURASENSAI device server |
 | 3. Device with a SIM card | The same unit with an LTE modem | On the same server |
 
+**[Download the Android test build (APK, 31 MB)](https://github.com/syehsyoh-dokling/aurasensai-app/releases/download/v0.3.0-test/aurasensai-debug.apk)**
+— open the link on the phone. It is a development build that has not yet been run on a
+phone.
+
 The Android app is this web app in a native wrapper (`android/`). Routes 2 and 3 share one
 server (`server/`) and one reference firmware (`firmware/`), and can be tried without any
 hardware using the device simulator. Install steps, the device protocol, measured results
