@@ -2,3 +2,4 @@ node_modules/
 dist/
 tools/out/
 tools/__pycache__/
+tools/kaggle/kernel-metadata.json
