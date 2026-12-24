@@ -238,6 +238,29 @@ listened to.
 SI-SDR against the clean talker. It adds 21 ms of delay before the network's own delay,
 and uses about 6% of one processor core per device.
 
+**Voice cleaning on real competition data** (`tools/kaggle/vaani_eval.py`, run on Kaggle)
+
+The same server code was scored on the 695 synthetic validation clips of the
+Datathon@IndoML 2026 (Indic speech from the Vaani corpus, with clean references), one hour
+of audio. The audio stayed on Kaggle; only these numbers were taken out.
+
+| Clips | How many | Before | After | Gain | Share improved |
+|---|---|---|---|---|---|
+| All | 695 | −0.3 dB | 1.2 dB | +1.5 dB | 75% |
+| Noisy to start with (below 0 dB) | 448 | −5.2 dB | −2.9 dB | +2.3 dB | 88% |
+| 0 to 5 dB | 100 | 2.4 dB | 4.7 dB | +2.3 dB | 85% |
+| 5 to 10 dB | 49 | 6.9 dB | 8.2 dB | +1.3 dB | 76% |
+| 10 to 15 dB | 43 | 12.8 dB | 12.0 dB | −0.9 dB | 23% |
+| Nearly clean (15 dB and up) | 55 | 17.5 dB | 13.7 dB | −3.8 dB | 0% |
+
+By kind of noise the gain is about +2 dB for animals, children, vehicles, phones and
+alarms, and music, and only +0.4 dB for appliances and machines.
+
+Two things follow. The gain on real recordings is much smaller than on the three demo
+scenes above (+3 to +10 dB), which were built by this project and are easier. And on
+recordings that are already clean the engine makes things slightly worse, so it should
+step aside when there is little noise; it does not do that yet.
+
 **Capacity.** One device talking continuously keeps the language models busy most of the
 time, so this laptop-class machine serves a handful of devices, not hundreds. Sentences
 from several devices queue up one after another.
@@ -250,6 +273,8 @@ settings, vibration and internet permissions. It has not been installed on a pho
 - **No route has run on real hardware.** The APK builds but has not been installed on a
   phone. The firmware has not been compiled. The server has only met a simulated device on
   the same computer, so network delay and dropouts are untested.
+- **Leaving clean sound alone.** On nearly clean recordings the voice cleaning lowers
+  quality (see "Measured"); it needs a check that turns it down when there is little noise.
 - **The Docker image** has not been built, and `AURA_TTS=google` has not been run.
 - **Opus compression** for the upload, needed before route 3 is affordable.
 - **Per-device accounts.** One shared token protects the server; a product needs a key per
