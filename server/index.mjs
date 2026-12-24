@@ -7,6 +7,7 @@
 //   PORT              port to listen on (default 8787)
 //   AURA_TOKEN        shared secret devices must send; leave unset only on your own machine
 //   AURA_MAX_DEVICES  how many devices may be connected at once (default 4)
+//   AURA_MT           auto | m2m100 | opus   (default auto: OPUS-MT for its nine languages, M2M100 for the rest)
 //   AURA_TTS          local | google | off   (default local)
 //   GOOGLE_TTS_KEY    API key for Google Cloud Text-to-Speech, needed for AURA_TTS=google
 import fs from 'node:fs';
@@ -14,6 +15,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { loadRnnoise } from './audio.mjs';
+import { mtMode, offeredLanguages } from './engines.mjs';
 import { EngineHub } from './hub.mjs';
 import { Session } from './session.mjs';
 
@@ -40,6 +42,13 @@ const server = http.createServer((request, response) => {
   if (request.url === '/health') {
     response.writeHead(ready ? 200 : 503, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({ ready, devices: sessions.size, maxDevices: MAX_DEVICES, tts: engines.ttsMode }));
+    return;
+  }
+  // What a device may put in its language menus, and which of them can be spoken.
+  if (request.url === '/languages') {
+    const languages = offeredLanguages();
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    response.end(JSON.stringify({ languages, spoken: Object.keys(languages).filter((code) => engines.canSpeak(code)), translation: mtMode() }));
     return;
   }
   // A test page that uses this computer's microphone as the device.

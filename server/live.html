@@ -53,11 +53,21 @@
 <script>
 const LANGUAGES = { en: 'English', id: 'Indonesian', es: 'Spanish', fr: 'French', de: 'German', zh: 'Chinese', ar: 'Arabic', hi: 'Hindi', vi: 'Vietnamese' };
 const $ = (id) => document.getElementById(id);
-for (const id of ['source', 'target']) {
-  for (const [code, name] of Object.entries(LANGUAGES)) $(id).add(new Option(name, code));
+function fillMenus(languages, spoken) {
+  const names = Object.entries(languages).sort((a, b) => a[1].localeCompare(b[1]));
+  for (const id of ['source', 'target']) {
+    const chosen = $(id).value || (id === 'source' ? 'en' : 'id');
+    $(id).replaceChildren();
+    for (const [code, name] of names) {
+      const voice = id === 'target' && spoken && !spoken.includes(code) ? ' (text only)' : '';
+      $(id).add(new Option(name[0].toUpperCase() + name.slice(1) + voice, code));
+    }
+    $(id).value = chosen;
+  }
 }
-$('source').value = 'en';
-$('target').value = 'id';
+fillMenus(LANGUAGES);
+// The server says which languages it really offers; the list above is only the fallback.
+fetch('/languages').then((r) => r.json()).then((info) => fillMenus(info.languages, info.spoken)).catch(() => {});
 
 // Runs in the audio thread: gathers 40 ms blocks of 16-bit samples and reports the level.
 const WORKLET = `

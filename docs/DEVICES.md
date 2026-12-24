@@ -141,6 +141,7 @@ devices connect over the internet. `GET /health` reports whether the models are 
 | `PORT` | Port to listen on | 8787 |
 | `AURA_TOKEN` | Secret every device must send | none — set one |
 | `AURA_MAX_DEVICES` | Devices allowed at once | 4 |
+| `AURA_MT` | Translation: `auto` (OPUS-MT for its nine languages, M2M100 for the rest), `m2m100` (always) or `opus` (the nine only) | `auto` |
 | `AURA_TTS` | `local`, `google` or `off` | `local` |
 | `GOOGLE_TTS_KEY` | Google Cloud Text-to-Speech API key, for `AURA_TTS=google` | — |
 
@@ -152,7 +153,8 @@ devices connect over the internet. `GET /health` reports whether the models are 
 | Recognise alarms, sirens, horns… | Audio Spectrogram Transformer (AudioSet) | BSD-3-Clause |
 | Who is speaking, and is it the wearer | pyannote segmentation 3.0, WeSpeaker ResNet34 | MIT, CC BY 4.0 |
 | Speech to text | Whisper base | MIT |
-| Translation | OPUS-MT | CC BY 4.0 |
+| Translation, nine languages | OPUS-MT, one small model per pair | CC BY 4.0 |
+| Translation, every other language | M2M100 418M, one model for all pairs | MIT |
 | Spoken translation, `local` | MMS-TTS — English, Spanish, French, German, Hindi, Vietnamese, Arabic | **CC BY-NC 4.0: evaluation only, not for sale** |
 | Spoken translation, `google` | Google Cloud Text-to-Speech — includes Indonesian | Paid service with a free monthly allowance |
 
@@ -332,6 +334,31 @@ voices and long stretches of two people talking at once are harder, and none of 
 been tried. Speech from two people at once is not separated: an overlapped stretch goes to
 whoever the turn model hears as dominant. Voices are told apart with pyannote
 segmentation 3.0 (MIT) and WeSpeaker ResNet34 (CC BY 4.0).
+
+**Translation beyond the nine languages** (M2M100)
+
+The language menus offer 34 languages. Pairs inside the original nine still use OPUS-MT;
+any pair with another language goes through M2M100, directly, without English in between.
+One two-sentence test text was translated from English into nine languages, and a second
+sentence between four other pairs. I can judge only some of these languages, so this is a
+smoke test, not a quality score.
+
+| Checked | Result |
+|---|---|
+| English → Japanese, Korean, Russian, Turkish, Malay | Read correctly, though "appointment" became "meeting" in Japanese and Korean, and Malay added "afternoon" |
+| English → Thai | "Appointment" came out as "setting" |
+| English → Javanese, Swahili | Wrong, so these two and Sundanese were taken out of the menu |
+| Indonesian → Japanese | Dropped "across the road" |
+| Japanese → Indonesian, Korean → English, Russian → Indonesian | Understandable; "bus stop" became "bus station" |
+| English → Indonesian, M2M100 against OPUS-MT | OPUS-MT was right; M2M100 added "in the morning", which is why the nine keep OPUS-MT |
+| Time per caption | 1.5–4 s for M2M100, against about 0.5–1 s for OPUS-MT |
+| Street scene, English → Japanese, whole pipeline | All three captions translated; text arrived 7.6–9.9 s after the talker stopped, against 2.3–3.3 s for English → Spanish |
+
+So the extra languages work but are slower and less exact than the nine, and wrong added
+or missing words do occur. Speech recognition in the extra languages (Whisper base) was
+not tested at all: every test here had English or typed text as its input. Spoken
+translation exists only for the languages the voice engine has. The first use downloads
+about 630 MB.
 
 **Capacity.** One device talking continuously keeps the language models busy most of the
 time, so this laptop-class machine serves a handful of devices, not hundreds. Sentences

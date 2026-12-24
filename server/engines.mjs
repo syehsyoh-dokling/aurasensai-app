@@ -6,17 +6,36 @@
 import os from 'node:os';
 import { AutoModel, AutoModelForAudioFrameClassification, AutoProcessor, pipeline } from '@huggingface/transformers';
 
+// Languages both Whisper (speech to text) and M2M100 (translation) know. Code -> Whisper's name.
+// Javanese, Sundanese and Swahili are left out: both models list them, but M2M100's test
+// translations into Javanese and Swahili came out wrong.
 export const LANGUAGES = {
-  en: 'english',
-  id: 'indonesian',
-  es: 'spanish',
-  fr: 'french',
-  de: 'german',
-  zh: 'chinese',
-  ar: 'arabic',
-  hi: 'hindi',
-  vi: 'vietnamese',
+  en: 'english', id: 'indonesian', ms: 'malay', tl: 'tagalog',
+  zh: 'chinese', ja: 'japanese', ko: 'korean', vi: 'vietnamese', th: 'thai',
+  hi: 'hindi', bn: 'bengali', ur: 'urdu', ta: 'tamil', ar: 'arabic', fa: 'persian', he: 'hebrew', tr: 'turkish',
+  es: 'spanish', fr: 'french', de: 'german', it: 'italian', pt: 'portuguese', nl: 'dutch',
+  ru: 'russian', uk: 'ukrainian', pl: 'polish', cs: 'czech', ro: 'romanian', hu: 'hungarian', el: 'greek',
+  sv: 'swedish', da: 'danish', no: 'norwegian', fi: 'finnish',
 };
+
+// Translation. OPUS-MT has one small model per language pair and exists for these nine
+// (other pairs bridge through English); M2M100 is one model that translates directly
+// between all of the languages above. AURA_MT: auto (OPUS-MT where it exists, M2M100 for
+// everything else) | m2m100 (always) | opus (the nine only).
+const OPUS_LANGUAGES = new Set(['en', 'id', 'es', 'fr', 'de', 'zh', 'ar', 'hi', 'vi']);
+const MANY_MODEL = 'Xenova/m2m100_418M';
+const MANY = '*';
+
+export function mtMode() {
+  const mode = (process.env.AURA_MT ?? 'auto').toLowerCase();
+  return ['auto', 'm2m100', 'opus'].includes(mode) ? mode : 'auto';
+}
+
+/** Which languages a device may choose, given the translation setting. */
+export function offeredLanguages() {
+  if (mtMode() !== 'opus') return LANGUAGES;
+  return Object.fromEntries(Object.entries(LANGUAGES).filter(([code]) => OPUS_LANGUAGES.has(code)));
+}
 
 // MMS-TTS voices that exist as ONNX ports. There is none for Indonesian or Chinese.
 const LOCAL_VOICES = { en: 'eng', es: 'spa', fr: 'fra', de: 'deu', hi: 'hin', vi: 'vie', ar: 'ara' };
@@ -171,15 +190,19 @@ export class Engines {
 
   translator(pair) {
     if (!this.translators.has(pair)) {
-      const loading = pipeline('translation', 'Xenova/opus-mt-' + pair, { dtype: 'q8', session_options: LANGUAGE_THREADS });
+      const model = pair === MANY ? MANY_MODEL : 'Xenova/opus-mt-' + pair;
+      const loading = pipeline('translation', model, { dtype: 'q8', session_options: LANGUAGE_THREADS });
       this.translators.set(pair, loading);
       loading.catch(() => this.translators.delete(pair));
     }
     return this.translators.get(pair);
   }
 
+  /** The models a sentence passes through, in order. */
   static pairs(source, target) {
     if (source === target) return [];
+    const mode = mtMode();
+    if (mode === 'm2m100' || (mode === 'auto' && !(OPUS_LANGUAGES.has(source) && OPUS_LANGUAGES.has(target)))) return [MANY];
     if (source === 'en' || target === 'en') return [`${source}-${target}`];
     return [`${source}-en`, `en-${target}`];
   }
@@ -202,7 +225,7 @@ export class Engines {
       for (let current of sentences) {
         for (const pair of Engines.pairs(source, target)) {
           const model = await this.translator(pair);
-          const out = await model(current);
+          const out = pair === MANY ? await model(current, { src_lang: source, tgt_lang: target }) : await model(current);
           current = out[0].translation_text;
         }
         done.push(current);

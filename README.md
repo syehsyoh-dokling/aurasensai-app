@@ -49,7 +49,7 @@ Use earphones for step 5. Through loudspeakers the output feeds back into the mi
 | **Sounds that matter** | Ten alert types (siren, alarm, vehicle horn, doorbell, knock, phone, baby crying, shouting, dog, breaking glass), each switchable. An alert shows a banner, vibrates the phone and is written to a history. |
 | **Let-through** | While an alert sound lasts, the surroundings are opened up again so the sound itself is heard, then closed. |
 | **Captions** | Each sentence is shown as text a moment after it is spoken. |
-| **Translation** | Captions are translated between nine languages (English, Indonesian, Spanish, French, German, Chinese, Arabic, Hindi, Vietnamese). |
+| **Translation** | Captions are translated between nine languages (English, Indonesian, Spanish, French, German, Chinese, Arabic, Hindi, Vietnamese). The device server offers 34 languages through a multilingual model, slower and less exact; see [docs/DEVICES.md](docs/DEVICES.md). |
 | **Read aloud** | The translation can be spoken into your earphones; the live sound is turned down while it speaks. |
 | **Voice clarity** | Adjustable boost of the frequency range that carries consonants. |
 | **Hearing protection** | A limiter on the output, so a sudden loud sound is never passed on louder than the volume you set. |
@@ -239,6 +239,7 @@ npm run demo-audio   # rebuild the demo scenes (Windows, Python with numpy, scip
 | Capacitor (Android wrapper) | MIT |
 | Device server: Audio Spectrogram Transformer (MIT CSAIL), ONNX conversion by Xenova | BSD 3-Clause |
 | Device server: `ws` | MIT |
+| Device server, translation beyond the nine languages: M2M100 418M (Meta), ONNX conversion by Xenova | MIT |
 | Device server, speaker labels: pyannote segmentation 3.0 and WeSpeaker ResNet34 (trained on VoxCeleb), ONNX conversions by onnx-community | MIT; CC BY 4.0 (attribution required) |
 | Device server, optional voice: MMS-TTS (Meta), ONNX conversion by Xenova | **CC BY-NC 4.0 — non-commercial** |
 

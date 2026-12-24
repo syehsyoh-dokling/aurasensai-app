@@ -3,7 +3,7 @@
 import { ALERTS, DEFAULT_ENABLED } from '../src/sounds.js';
 import { scoreAlerts } from '../src/alert-scoring.js';
 import { Denoiser, DEVICE_RATE, FRAME_16K, floatToPcm16, pcm16ToFloat, resample } from './audio.mjs';
-import { LANGUAGES } from './engines.mjs';
+import { offeredLanguages } from './engines.mjs';
 import { Conversation, decodeVoice, encodeVoice } from './conversation.mjs';
 
 // Downstream binary frames start with one byte saying what they carry.
@@ -64,8 +64,9 @@ export class Session {
       if (message.voiceprint) this.conversation.self = decodeVoice(message.voiceprint);
     }
     const next = { ...this.config };
-    if (message.source in LANGUAGES) next.source = message.source;
-    if (message.target in LANGUAGES) next.target = message.target;
+    const offered = offeredLanguages();
+    if (message.source in offered) next.source = message.source;
+    if (message.target in offered) next.target = message.target;
     for (const key of ['captions', 'speak', 'enhance']) if (typeof message[key] === 'boolean') next[key] = message[key];
     if (Array.isArray(message.alerts)) next.alerts = message.alerts.filter((id) => this.alertState.has(id));
     this.config = next;
